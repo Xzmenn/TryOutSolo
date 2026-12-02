@@ -1,0 +1,144 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Profil pengguna privat beserta preferensi jurusan, kelas, poin, streak, lencana, dan kuota upload PDF harian.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID pemilik dokumen" },
+        "name": { "type": "string", "description": "Nama tampilan pengguna" },
+        "email": { "type": "string", "description": "Email privat pengguna (PII)" },
+        "major": {
+          "type": "string",
+          "enum": ["SMA", "RPL", "TKJ", "DKV", "PRODUKSI_FILM"],
+          "description": "Jurusan aktif pengguna"
+        },
+        "grade": { "type": "integer", "description": "Tingkat kelas (10, 11, 12)" },
+        "points": { "type": "integer", "description": "Total poin XP gamifikasi" },
+        "streakDays": { "type": "integer", "description": "Jumlah hari latihan berturut-turut" },
+        "lastPracticeDate": { "type": "string", "description": "Tanggal latihan terakhir (YYYY-MM-DD)" },
+        "badges": { "type": "array", "description": "Daftar ID lencana yang telah diraih" },
+        "dailyPdfUploads": { "type": "integer", "description": "Jumlah upload PDF hari ini" },
+        "dailyUploadDate": { "type": "string", "description": "Tanggal penghitungan kuota upload (YYYY-MM-DD)" },
+        "pdfQuestionsCreatedCount": { "type": "integer", "description": "Total soal PDF yang berhasil dibuat" },
+        "onboardingCompleted": { "type": "boolean", "description": "Status selesai onboarding awal" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Diisi dengan FieldValue.serverTimestamp()" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Diisi dengan FieldValue.serverTimestamp()" }
+      },
+      "required": [
+        "userId", "name", "email", "major", "grade", "points", "streakDays",
+        "lastPracticeDate", "badges", "dailyPdfUploads", "dailyUploadDate",
+        "pdfQuestionsCreatedCount", "onboardingCompleted", "createdAt", "updatedAt"
+      ]
+    },
+    "PdfUpload": {
+      "title": "PdfUpload",
+      "description": "Riwayat unggahan PDF materi beserta status pemrosesan AI.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID pemilik" },
+        "filename": { "type": "string", "description": "Nama file PDF" },
+        "pageCount": { "type": "integer", "description": "Jumlah halaman PDF (1-100)" },
+        "major": { "type": "string", "enum": ["SMA", "RPL", "TKJ", "DKV", "PRODUKSI_FILM"] },
+        "topic": { "type": "string", "description": "Topik spesifik opsional" },
+        "status": { "type": "string", "enum": ["processing", "review_ready", "completed", "failed"] },
+        "questionsGenerated": { "type": "integer", "description": "Jumlah soal yang dihasilkan" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "filename", "pageCount", "major", "topic", "status", "questionsGenerated", "createdAt", "updatedAt"]
+    },
+    "QuestionItem": {
+      "title": "QuestionItem",
+      "description": "Soal numerasi atau penalaran kuantitatif dalam Bank Soal Pribadi.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID pemilik" },
+        "pdfUploadId": { "type": "string", "description": "ID PdfUpload sumber atau string kosong untuk soal bawaan favorit" },
+        "questionText": { "type": "string", "description": "Teks pertanyaan numerasi" },
+        "options": { "type": "array", "description": "Empat pilihan jawaban (A, B, C, D)" },
+        "correctAnswer": { "type": "string", "enum": ["A", "B", "C", "D"] },
+        "explanations": { "type": "array", "description": "Pembahasan multi-metode (minimal 2 pendekatan)" },
+        "hints": { "type": "array", "description": "Petunjuk bertingkat (maksimal 3 level)" },
+        "sourcePdfName": { "type": "string", "description": "Nama PDF sumber" },
+        "sourcePage": { "type": "integer", "description": "Nomor halaman sumber pada PDF" },
+        "topic": { "type": "string", "description": "Topik numerasi" },
+        "cpElement": { "type": "string", "description": "Elemen Capaian Pembelajaran Kemendikdasmen" },
+        "major": { "type": "string", "enum": ["SMA", "RPL", "TKJ", "DKV", "PRODUKSI_FILM"] },
+        "grade": { "type": "integer", "description": "Kelas (10, 11, 12)" },
+        "difficulty": { "type": "string", "enum": ["Mudah", "Sedang", "Sulit", "Adaptif"] },
+        "questionType": { "type": "string", "enum": ["Numerasi Murni", "Penalaran Kuantitatif", "Campuran"] },
+        "favorite": { "type": "boolean", "description": "Penanda soal favorit" },
+        "sourceType": { "type": "string", "enum": ["PDF", "BAWAAN"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId", "pdfUploadId", "questionText", "options", "correctAnswer",
+        "explanations", "hints", "sourcePdfName", "sourcePage", "topic", "cpElement",
+        "major", "grade", "difficulty", "questionType", "favorite", "sourceType",
+        "createdAt", "updatedAt"
+      ]
+    },
+    "PracticeAttempt": {
+      "title": "PracticeAttempt",
+      "description": "Catatan hasil sesi latihan untuk Dasbor Analitik dan Rekomendasi AI Adaptif.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "mode": { "type": "string", "enum": ["FOKUS", "SIMULASI", "KILAT", "PDF_SAYA"] },
+        "major": { "type": "string", "enum": ["SMA", "RPL", "TKJ", "DKV", "PRODUKSI_FILM"] },
+        "topic": { "type": "string" },
+        "cpElement": { "type": "string" },
+        "sourceType": { "type": "string", "enum": ["PDF", "BAWAAN", "CAMPURAN"] },
+        "totalQuestions": { "type": "integer" },
+        "correctCount": { "type": "integer" },
+        "durationSeconds": { "type": "integer" },
+        "earnedPoints": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId", "mode", "major", "topic", "cpElement", "sourceType",
+        "totalQuestions", "correctCount", "durationSeconds", "earnedPoints", "createdAt"
+      ]
+    },
+    "LeaderboardEntry": {
+      "title": "LeaderboardEntry",
+      "description": "Entri papan peringkat publik non-PII untuk pengguna terautentikasi.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "displayName": { "type": "string" },
+        "major": { "type": "string", "enum": ["SMA", "RPL", "TKJ", "DKV", "PRODUKSI_FILM"] },
+        "points": { "type": "integer" },
+        "streakDays": { "type": "integer" },
+        "badgeCount": { "type": "integer" },
+        "questionsSolved": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "displayName", "major", "points", "streakDays", "badgeCount", "questionsSolved", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Profil privat pengguna SoloTryOut"
+    },
+    "/users/{userId}/pdf_uploads/{uploadId}": {
+      "schema": { "$ref": "#/entities/PdfUpload" },
+      "description": "Riwayat file PDF yang diunggah pengguna"
+    },
+    "/users/{userId}/questions/{questionId}": {
+      "schema": { "$ref": "#/entities/QuestionItem" },
+      "description": "Bank Soal Pribadi milik pengguna"
+    },
+    "/users/{userId}/attempts/{attemptId}": {
+      "schema": { "$ref": "#/entities/PracticeAttempt" },
+      "description": "Riwayat sesi latihan numerasi pengguna"
+    },
+    "/leaderboard/{userId}": {
+      "schema": { "$ref": "#/entities/LeaderboardEntry" },
+      "description": "Papan peringkat publik non-PII"
+    }
+  }
+}

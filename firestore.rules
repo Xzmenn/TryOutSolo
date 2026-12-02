@@ -1,0 +1,259 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global safety net: default deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- GLOBAL HARDENED HELPERS ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidMajor(major) {
+      return major in ['SMA', 'RPL', 'TKJ', 'DKV', 'PRODUKSI_FILM'];
+    }
+
+    function isValidTimestamp(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    // --- ENTITY VALIDATION BLUEPRINTS ---
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll([
+               'userId', 'name', 'email', 'major', 'grade', 'points', 'streakDays',
+               'lastPracticeDate', 'badges', 'dailyPdfUploads', 'dailyUploadDate',
+               'pdfQuestionsCreatedCount', 'onboardingCompleted', 'createdAt', 'updatedAt'
+             ]) &&
+             data.keys().hasOnly([
+               'userId', 'name', 'email', 'major', 'grade', 'points', 'streakDays',
+               'lastPracticeDate', 'badges', 'dailyPdfUploads', 'dailyUploadDate',
+               'pdfQuestionsCreatedCount', 'onboardingCompleted', 'createdAt', 'updatedAt'
+             ]) &&
+             data.userId == userId &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+             data.email is string && data.email.size() <= 255 &&
+             isValidMajor(data.major) &&
+             data.grade is int && data.grade >= 10 && data.grade <= 12 &&
+             data.points is int && data.points >= 0 && data.points <= 10000000 &&
+             data.streakDays is int && data.streakDays >= 0 && data.streakDays <= 10000 &&
+             data.lastPracticeDate is string && data.lastPracticeDate.size() <= 20 &&
+             data.badges is list && data.badges.size() <= 20 &&
+             (data.badges.size() == 0 || data.badges[0] is string) &&
+             data.dailyPdfUploads is int && data.dailyPdfUploads >= 0 && data.dailyPdfUploads <= 50 &&
+             data.dailyUploadDate is string && data.dailyUploadDate.size() <= 20 &&
+             data.pdfQuestionsCreatedCount is int && data.pdfQuestionsCreatedCount >= 0 && data.pdfQuestionsCreatedCount <= 100000 &&
+             data.onboardingCompleted is bool &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidPdfUpload(data, userId) {
+      return data.keys().hasAll([
+               'userId', 'filename', 'pageCount', 'major', 'topic',
+               'status', 'questionsGenerated', 'createdAt', 'updatedAt'
+             ]) &&
+             data.keys().hasOnly([
+               'userId', 'filename', 'pageCount', 'major', 'topic',
+               'status', 'questionsGenerated', 'createdAt', 'updatedAt'
+             ]) &&
+             data.userId == userId &&
+             data.filename is string && data.filename.size() >= 1 && data.filename.size() <= 255 &&
+             data.pageCount is int && data.pageCount >= 1 && data.pageCount <= 100 &&
+             isValidMajor(data.major) &&
+             data.topic is string && data.topic.size() <= 120 &&
+             data.status in ['processing', 'review_ready', 'completed', 'failed'] &&
+             data.questionsGenerated is int && data.questionsGenerated >= 0 && data.questionsGenerated <= 50 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidQuestion(data, userId) {
+      return data.keys().hasAll([
+               'userId', 'pdfUploadId', 'questionText', 'options', 'correctAnswer',
+               'explanations', 'hints', 'sourcePdfName', 'sourcePage', 'topic', 'cpElement',
+               'major', 'grade', 'difficulty', 'questionType', 'favorite', 'sourceType',
+               'createdAt', 'updatedAt'
+             ]) &&
+             data.keys().hasOnly([
+               'userId', 'pdfUploadId', 'questionText', 'options', 'correctAnswer',
+               'explanations', 'hints', 'sourcePdfName', 'sourcePage', 'topic', 'cpElement',
+               'major', 'grade', 'difficulty', 'questionType', 'favorite', 'sourceType',
+               'createdAt', 'updatedAt'
+             ]) &&
+             data.userId == userId &&
+             data.pdfUploadId is string && data.pdfUploadId.size() <= 128 &&
+             data.questionText is string && data.questionText.size() >= 5 && data.questionText.size() <= 2500 &&
+             data.options is list && data.options.size() == 4 && data.options[0] is string &&
+             data.correctAnswer in ['A', 'B', 'C', 'D'] &&
+             data.explanations is list && data.explanations.size() >= 1 && data.explanations.size() <= 5 &&
+             data.explanations[0] is string &&
+             data.hints is list && data.hints.size() <= 5 &&
+             (data.hints.size() == 0 || data.hints[0] is string) &&
+             data.sourcePdfName is string && data.sourcePdfName.size() <= 255 &&
+             data.sourcePage is int && data.sourcePage >= 0 && data.sourcePage <= 100 &&
+             data.topic is string && data.topic.size() >= 1 && data.topic.size() <= 120 &&
+             data.cpElement is string && data.cpElement.size() >= 1 && data.cpElement.size() <= 80 &&
+             isValidMajor(data.major) &&
+             data.grade is int && data.grade >= 10 && data.grade <= 12 &&
+             data.difficulty in ['Mudah', 'Sedang', 'Sulit', 'Adaptif'] &&
+             data.questionType in ['Numerasi Murni', 'Penalaran Kuantitatif', 'Campuran'] &&
+             data.favorite is bool &&
+             data.sourceType in ['PDF', 'BAWAAN'] &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidAttempt(data, userId) {
+      return data.keys().hasAll([
+               'userId', 'mode', 'major', 'topic', 'cpElement', 'sourceType',
+               'totalQuestions', 'correctCount', 'durationSeconds', 'earnedPoints', 'createdAt'
+             ]) &&
+             data.keys().hasOnly([
+               'userId', 'mode', 'major', 'topic', 'cpElement', 'sourceType',
+               'totalQuestions', 'correctCount', 'durationSeconds', 'earnedPoints', 'createdAt'
+             ]) &&
+             data.userId == userId &&
+             data.mode in ['FOKUS', 'SIMULASI', 'KILAT', 'PDF_SAYA'] &&
+             isValidMajor(data.major) &&
+             data.topic is string && data.topic.size() >= 1 && data.topic.size() <= 120 &&
+             data.cpElement is string && data.cpElement.size() >= 1 && data.cpElement.size() <= 80 &&
+             data.sourceType in ['PDF', 'BAWAAN', 'CAMPURAN'] &&
+             data.totalQuestions is int && data.totalQuestions >= 1 && data.totalQuestions <= 100 &&
+             data.correctCount is int && data.correctCount >= 0 && data.correctCount <= data.totalQuestions &&
+             data.durationSeconds is int && data.durationSeconds >= 0 && data.durationSeconds <= 86400 &&
+             data.earnedPoints is int && data.earnedPoints >= 0 && data.earnedPoints <= 10000 &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    function isValidLeaderboardEntry(data, userId) {
+      return data.keys().hasAll([
+               'userId', 'displayName', 'major', 'points', 'streakDays',
+               'badgeCount', 'questionsSolved', 'updatedAt'
+             ]) &&
+             data.keys().hasOnly([
+               'userId', 'displayName', 'major', 'points', 'streakDays',
+               'badgeCount', 'questionsSolved', 'updatedAt'
+             ]) &&
+             data.userId == userId &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
+             isValidMajor(data.major) &&
+             data.points is int && data.points >= 0 && data.points <= 10000000 &&
+             data.streakDays is int && data.streakDays >= 0 && data.streakDays <= 10000 &&
+             data.badgeCount is int && data.badgeCount >= 0 && data.badgeCount <= 20 &&
+             data.questionsSolved is int && data.questionsSolved >= 0 && data.questionsSolved <= 1000000 &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    // --- COLLECTION RULES ---
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if isOwner(userId);
+      allow create: if isValidId(userId) &&
+                       isOwner(userId) &&
+                       isValidUserProfile(incoming(), userId);
+      allow update: if isValidId(userId) &&
+                       isOwner(userId) &&
+                       isValidUserProfile(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().email == existing().email &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'name', 'major', 'grade', 'points', 'streakDays',
+                         'lastPracticeDate', 'badges', 'dailyPdfUploads',
+                         'dailyUploadDate', 'pdfQuestionsCreatedCount',
+                         'onboardingCompleted', 'updatedAt'
+                       ]);
+      allow delete: if isValidId(userId) && isOwner(userId);
+
+      match /pdf_uploads/{uploadId} {
+        allow get: if isValidId(userId) && isValidId(uploadId) && isOwner(userId);
+        allow list: if isOwner(userId);
+        allow create: if isValidId(userId) &&
+                         isValidId(uploadId) &&
+                         isOwner(userId) &&
+                         isValidPdfUpload(incoming(), userId);
+        allow update: if isValidId(userId) &&
+                         isValidId(uploadId) &&
+                         isOwner(userId) &&
+                         existing().status != 'completed' &&
+                         isValidPdfUpload(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'status', 'questionsGenerated', 'updatedAt'
+                         ]);
+        allow delete: if isValidId(userId) && isValidId(uploadId) && isOwner(userId);
+      }
+
+      match /questions/{questionId} {
+        allow get: if isValidId(userId) && isValidId(questionId) && isOwner(userId);
+        allow list: if isOwner(userId);
+        allow create: if isValidId(userId) &&
+                         isValidId(questionId) &&
+                         isOwner(userId) &&
+                         isValidQuestion(incoming(), userId);
+        allow update: if isValidId(userId) &&
+                         isValidId(questionId) &&
+                         isOwner(userId) &&
+                         isValidQuestion(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'questionText', 'options', 'correctAnswer', 'explanations',
+                           'hints', 'topic', 'cpElement', 'difficulty', 'favorite', 'updatedAt'
+                         ]);
+        allow delete: if isValidId(userId) && isValidId(questionId) && isOwner(userId);
+      }
+
+      match /attempts/{attemptId} {
+        allow get: if isValidId(userId) && isValidId(attemptId) && isOwner(userId);
+        allow list: if isOwner(userId);
+        allow create: if isValidId(userId) &&
+                         isValidId(attemptId) &&
+                         isOwner(userId) &&
+                         isValidAttempt(incoming(), userId);
+        allow update: if false;
+        allow delete: if isValidId(userId) && isValidId(attemptId) && isOwner(userId);
+      }
+    }
+
+    match /leaderboard/{userId} {
+      allow get: if isSignedIn() && isValidId(userId);
+      allow list: if isSignedIn() &&
+                     request.query.limit != null &&
+                     request.query.limit <= 50 &&
+                     resource.data.points >= 0;
+      allow create: if isValidId(userId) &&
+                       isOwner(userId) &&
+                       isValidLeaderboardEntry(incoming(), userId);
+      allow update: if isValidId(userId) &&
+                       isOwner(userId) &&
+                       isValidLeaderboardEntry(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'displayName', 'major', 'points', 'streakDays',
+                         'badgeCount', 'questionsSolved', 'updatedAt'
+                       ]);
+      allow delete: if isValidId(userId) && isOwner(userId);
+    }
+  }
+}

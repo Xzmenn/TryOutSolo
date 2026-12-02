@@ -1,0 +1,666 @@
+package com.example.data
+
+import android.content.Context
+import com.example.R
+import com.example.model.CpElement
+import com.example.model.DifficultyLevel
+import com.example.model.LeaderboardEntry
+import com.example.model.Major
+import com.example.model.PdfUpload
+import com.example.model.PracticeAttempt
+import com.example.model.PracticeMode
+import com.example.model.QuestionItem
+import com.example.model.QuestionType
+import com.example.model.UserProfile
+import com.google.firebase.Firebase
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.auth
+import com.google.firebase.firestore.DocumentSnapshot
+import com.google.firebase.firestore.FieldValue
+import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.FirebaseFirestoreSettings
+import com.google.firebase.firestore.Query
+import com.google.firebase.firestore.persistentCacheSettings
+import com.google.firebase.firestore.snapshots
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.tasks.await
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
+
+class SoloTryOutRepository(
+    private val db: FirebaseFirestore,
+    private val auth: FirebaseAuth = Firebase.auth
+) {
+    constructor(context: Context) : this(
+        createConfiguredFirestore(context.applicationContext)
+    )
+
+    companion object {
+        fun createConfiguredFirestore(appContext: Context): FirebaseFirestore {
+            val dbId = appContext.getString(R.string.firestore_database_id)
+            val instance = FirebaseFirestore.getInstance(dbId)
+            try {
+                instance.firestoreSettings = FirebaseFirestoreSettings.Builder()
+                    .setLocalCacheSettings(persistentCacheSettings {})
+                    .build()
+            } catch (_: Exception) {
+                // Settings may already be locked if instance was previously accessed
+            }
+            return instance
+        }
+
+        private fun todayKey(): String =
+            SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+
+        private fun yesterdayKey(): String {
+            val cal = Calendar.getInstance()
+            cal.add(Calendar.DAY_OF_YEAR, -1)
+            return SimpleDateFormat("yyyy-MM-dd", Locale.US).format(cal.time)
+        }
+    }
+
+    private fun requireUserId(): String =
+        auth.currentUser?.uid
+            ?: throw IllegalStateException("Pengguna harus masuk dengan Google terlebih dahulu.")
+
+    fun observeUserProfile(userId: String): Flow<UserProfile?> = flow {
+        val path = "users/$userId"
+        emitAll(
+            db.collection("users").document(userId)
+                .snapshots()
+                .map { snapshot ->
+                    if (snapshot.exists()) {
+                        snapshot.toObject(
+                            UserProfile::class.java,
+                            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                        )
+                    } else null
+                }
+                .catch { error ->
+                    val fsErr = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (fsErr == null && error is CancellationException) throw error
+                    val toLog = fsErr ?: (error as? Exception)
+                    if (toLog != null && auth.currentUser?.uid == userId) {
+                        handleFirestoreError(toLog, OperationType.GET, path)
+                    }
+                    throw error
+                }
+        )
+    }
+
+    fun observePdfUploads(userId: String): Flow<List<PdfUpload>> = flow {
+        val path = "users/$userId/pdf_uploads"
+        emitAll(
+            db.collection("users").document(userId).collection("pdf_uploads")
+                .orderBy("createdAt", Query.Direction.DESCENDING)
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(
+                        PdfUpload::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    )
+                }
+                .catch { error ->
+                    val fsErr = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (fsErr == null && error is CancellationException) throw error
+                    val toLog = fsErr ?: (error as? Exception)
+                    if (toLog != null && auth.currentUser?.uid == userId) {
+                        handleFirestoreError(toLog, OperationType.LIST, path)
+                    }
+                    throw error
+                }
+        )
+    }
+
+    fun observeQuestions(userId: String): Flow<List<QuestionItem>> = flow {
+        val path = "users/$userId/questions"
+        emitAll(
+            db.collection("users").document(userId).collection("questions")
+                .orderBy("createdAt", Query.Direction.DESCENDING)
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(
+                        QuestionItem::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    )
+                }
+                .catch { error ->
+                    val fsErr = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (fsErr == null && error is CancellationException) throw error
+                    val toLog = fsErr ?: (error as? Exception)
+                    if (toLog != null && auth.currentUser?.uid == userId) {
+                        handleFirestoreError(toLog, OperationType.LIST, path)
+                    }
+                    throw error
+                }
+        )
+    }
+
+    fun observeAttempts(userId: String): Flow<List<PracticeAttempt>> = flow {
+        val path = "users/$userId/attempts"
+        emitAll(
+            db.collection("users").document(userId).collection("attempts")
+                .orderBy("createdAt", Query.Direction.DESCENDING)
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(
+                        PracticeAttempt::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    )
+                }
+                .catch { error ->
+                    val fsErr = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (fsErr == null && error is CancellationException) throw error
+                    val toLog = fsErr ?: (error as? Exception)
+                    if (toLog != null && auth.currentUser?.uid == userId) {
+                        handleFirestoreError(toLog, OperationType.LIST, path)
+                    }
+                    throw error
+                }
+        )
+    }
+
+    fun observeLeaderboard(userId: String): Flow<List<LeaderboardEntry>> = flow {
+        val path = "leaderboard"
+        emitAll(
+            db.collection("leaderboard")
+                .whereGreaterThanOrEqualTo("points", 0L)
+                .orderBy("points", Query.Direction.DESCENDING)
+                .limit(25)
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(
+                        LeaderboardEntry::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    )
+                }
+                .catch { error ->
+                    val fsErr = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (fsErr == null && error is CancellationException) throw error
+                    val toLog = fsErr ?: (error as? Exception)
+                    if (toLog != null && auth.currentUser?.uid == userId) {
+                        handleFirestoreError(toLog, OperationType.LIST, path)
+                    }
+                    throw error
+                }
+        )
+    }
+
+    suspend fun ensureUserProfile(): Result<Unit> {
+        val current = auth.currentUser ?: return Result.failure(IllegalStateException("Belum masuk."))
+        val uid = current.uid
+        val path = "users/$uid"
+        return try {
+            val docRef = db.collection("users").document(uid)
+            val snap = docRef.get().await()
+            if (!snap.exists()) {
+                val displayName = (current.displayName?.takeIf { it.isNotBlank() } ?: "Pelajar SoloTryOut")
+                    .take(120)
+                val email = (current.email ?: "").take(255)
+                val today = todayKey()
+                val payload = mapOf(
+                    "userId" to uid,
+                    "name" to displayName,
+                    "email" to email,
+                    "major" to Major.SMA.name,
+                    "grade" to 10L,
+                    "points" to 0L,
+                    "streakDays" to 0L,
+                    "lastPracticeDate" to "",
+                    "badges" to emptyList<String>(),
+                    "dailyPdfUploads" to 0L,
+                    "dailyUploadDate" to today,
+                    "pdfQuestionsCreatedCount" to 0L,
+                    "onboardingCompleted" to false,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                docRef.set(payload).await()
+                syncLeaderboard(
+                    uid = uid,
+                    displayName = displayName,
+                    major = Major.SMA,
+                    points = 0L,
+                    streakDays = 0L,
+                    badgeCount = 0L,
+                    questionsSolved = 0L
+                )
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateMajorAndGrade(
+        major: Major,
+        grade: Int,
+        displayName: String? = null,
+        markOnboardingDone: Boolean = true
+    ): Result<Unit> {
+        var path = "users"
+        return try {
+            val uid = requireUserId()
+            path = "users/$uid"
+            val docRef = db.collection("users").document(uid)
+            val snap = docRef.get().await()
+            val currentName = (displayName?.takeIf { it.isNotBlank() }
+                ?: snap.getString("name")
+                ?: "Pelajar SoloTryOut").take(120)
+            val safeGrade = grade.coerceIn(10, 12).toLong()
+
+            docRef.update(
+                mapOf(
+                    "name" to currentName,
+                    "major" to major.name,
+                    "grade" to safeGrade,
+                    "onboardingCompleted" to markOnboardingDone,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+
+            val pts = snap.getLong("points") ?: 0L
+            val streak = snap.getLong("streakDays") ?: 0L
+            val badges = (snap.get("badges") as? List<*>)?.size?.toLong() ?: 0L
+            syncLeaderboard(uid, currentName, major, pts, streak, badges, 0L)
+
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun createPdfUpload(
+        filename: String,
+        pageCount: Int,
+        major: Major,
+        topic: String
+    ): Result<String> {
+        var path = "users/pdf_uploads"
+        return try {
+            val uid = requireUserId()
+            val ref = db.collection("users").document(uid).collection("pdf_uploads").document()
+            path = ref.path
+            val payload = mapOf(
+                "userId" to uid,
+                "filename" to filename.take(255).ifBlank { "Materi.pdf" },
+                "pageCount" to pageCount.coerceIn(1, 100).toLong(),
+                "major" to major.name,
+                "topic" to topic.take(120),
+                "status" to "processing",
+                "questionsGenerated" to 0L,
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            ref.set(payload).await()
+            Result.success(ref.id)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updatePdfUploadStatus(
+        uploadId: String,
+        status: String,
+        questionsGenerated: Int
+    ): Result<Unit> {
+        var path = "users/pdf_uploads/$uploadId"
+        return try {
+            val uid = requireUserId()
+            val ref = db.collection("users").document(uid).collection("pdf_uploads").document(uploadId)
+            path = ref.path
+            val safeStatus = if (status in listOf("processing", "review_ready", "completed", "failed")) status else "failed"
+            ref.update(
+                mapOf(
+                    "status" to safeStatus,
+                    "questionsGenerated" to questionsGenerated.coerceIn(0, 50).toLong(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun saveReviewedQuestions(
+        uploadId: String,
+        questions: List<QuestionItem>,
+        profile: UserProfile?
+    ): Result<List<String>> {
+        var path = "users/questions"
+        return try {
+            val uid = requireUserId()
+            val col = db.collection("users").document(uid).collection("questions")
+            path = col.path
+            val savedIds = mutableListOf<String>()
+            val batch = db.batch()
+
+            questions.forEach { q ->
+                val docRef = col.document()
+                savedIds.add(docRef.id)
+                val normalizedOptions = (q.options + listOf("", "", "", "")).take(4).map { it.ifBlank { "-" } }
+                val normalizedExp = q.explanations.filter { it.isNotBlank() }.take(5)
+                    .ifEmpty { listOf("Lihat langkah perhitungan pada materi sumber.") }
+                val payload = mapOf(
+                    "userId" to uid,
+                    "pdfUploadId" to uploadId.take(128),
+                    "questionText" to q.questionText.take(2500).ifBlank { "Pertanyaan numerasi" },
+                    "options" to normalizedOptions,
+                    "correctAnswer" to q.correctAnswer.uppercase().take(1).let { if (it in listOf("A", "B", "C", "D")) it else "A" },
+                    "explanations" to normalizedExp,
+                    "hints" to q.hints.filter { it.isNotBlank() }.take(5),
+                    "sourcePdfName" to q.sourcePdfName.take(255),
+                    "sourcePage" to q.sourcePage.coerceIn(0L, 100L),
+                    "topic" to q.topic.take(120).ifBlank { "Numerasi PDF" },
+                    "cpElement" to q.cpElement.take(80).ifBlank { CpElement.BILANGAN.label },
+                    "major" to Major.fromRaw(q.major).name,
+                    "grade" to q.grade.coerceIn(10L, 12L),
+                    "difficulty" to DifficultyLevel.fromLabel(q.difficulty).label,
+                    "questionType" to QuestionType.fromLabel(q.questionType).label,
+                    "favorite" to q.favorite,
+                    "sourceType" to "PDF",
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                batch.set(docRef, payload)
+            }
+
+            if (uploadId.isNotBlank()) {
+                val uploadRef = db.collection("users").document(uid).collection("pdf_uploads").document(uploadId)
+                batch.update(
+                    uploadRef,
+                    mapOf(
+                        "status" to "completed",
+                        "questionsGenerated" to questions.size.coerceIn(0, 50).toLong(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }
+
+            // Update daily quota & Pembuat Soal badge
+            val userRef = db.collection("users").document(uid)
+            val today = todayKey()
+            val existingDaily = if (profile?.dailyUploadDate == today) (profile.dailyPdfUploads + 1L) else 1L
+            val newPdfCount = (profile?.pdfQuestionsCreatedCount ?: 0L) + questions.size.toLong()
+            val updatedBadges = (profile?.badges ?: emptyList()).toMutableSet()
+            if (newPdfCount >= 10L) {
+                updatedBadges.add("pembuat_soal")
+            }
+            val newPoints = (profile?.points ?: 0L) + (questions.size * 10L)
+            batch.update(
+                userRef,
+                mapOf(
+                    "dailyPdfUploads" to existingDaily.coerceAtMost(50L),
+                    "dailyUploadDate" to today,
+                    "pdfQuestionsCreatedCount" to newPdfCount,
+                    "badges" to updatedBadges.take(20),
+                    "points" to newPoints,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+
+            batch.commit().await()
+
+            if (profile != null) {
+                syncLeaderboard(
+                    uid = uid,
+                    displayName = profile.name.ifBlank { "Pelajar SoloTryOut" },
+                    major = Major.fromRaw(profile.major),
+                    points = newPoints,
+                    streakDays = profile.streakDays,
+                    badgeCount = updatedBadges.size.toLong(),
+                    questionsSolved = 0L
+                )
+            }
+
+            Result.success(savedIds)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun saveBuiltInQuestionAsFavorite(question: QuestionItem): Result<Unit> {
+        var path = "users/questions"
+        return try {
+            val uid = requireUserId()
+            val col = db.collection("users").document(uid).collection("questions")
+            val docId = question.id.ifBlank { col.document().id }
+            val ref = col.document(docId)
+            path = ref.path
+            val snap = ref.get().await()
+            if (snap.exists()) {
+                val currentFav = snap.getBoolean("favorite") ?: false
+                ref.update(
+                    mapOf(
+                        "favorite" to !currentFav,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            } else {
+                val payload = mapOf(
+                    "userId" to uid,
+                    "pdfUploadId" to "",
+                    "questionText" to question.questionText.take(2500),
+                    "options" to (question.options + listOf("", "", "", "")).take(4),
+                    "correctAnswer" to question.correctAnswer,
+                    "explanations" to question.explanations.take(5).ifEmpty { listOf("Pembahasan tersedia di modul.") },
+                    "hints" to question.hints.take(5),
+                    "sourcePdfName" to "",
+                    "sourcePage" to 0L,
+                    "topic" to question.topic.take(120).ifBlank { "Numerasi" },
+                    "cpElement" to question.cpElement.take(80).ifBlank { CpElement.BILANGAN.label },
+                    "major" to Major.fromRaw(question.major).name,
+                    "grade" to question.grade.coerceIn(10L, 12L),
+                    "difficulty" to DifficultyLevel.fromLabel(question.difficulty).label,
+                    "questionType" to QuestionType.fromLabel(question.questionType).label,
+                    "favorite" to true,
+                    "sourceType" to "BAWAAN",
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                ref.set(payload).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun toggleFavorite(questionId: String, newFavorite: Boolean): Result<Unit> {
+        var path = "users/questions/$questionId"
+        return try {
+            val uid = requireUserId()
+            val ref = db.collection("users").document(uid).collection("questions").document(questionId)
+            path = ref.path
+            ref.update(
+                mapOf(
+                    "favorite" to newFavorite,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteQuestion(questionId: String): Result<Unit> {
+        var path = "users/questions/$questionId"
+        return try {
+            val uid = requireUserId()
+            val ref = db.collection("users").document(uid).collection("questions").document(questionId)
+            path = ref.path
+            ref.delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun recordPracticeAttempt(
+        mode: PracticeMode,
+        major: Major,
+        topic: String,
+        cpElement: String,
+        sourceType: String,
+        totalQuestions: Int,
+        correctCount: Int,
+        durationSeconds: Int,
+        profile: UserProfile?
+    ): Result<Long> {
+        var path = "users/attempts"
+        return try {
+            val uid = requireUserId()
+            val safeTotal = totalQuestions.coerceIn(1, 100)
+            val safeCorrect = correctCount.coerceIn(0, safeTotal)
+            val earnedPoints = (safeCorrect * 20L) + if (safeCorrect == safeTotal) 25L else 10L
+            val attemptRef = db.collection("users").document(uid).collection("attempts").document()
+            path = attemptRef.path
+
+            val attemptPayload = mapOf(
+                "userId" to uid,
+                "mode" to mode.name,
+                "major" to major.name,
+                "topic" to topic.take(120).ifBlank { "Latihan Campuran" },
+                "cpElement" to cpElement.take(80).ifBlank { CpElement.BILANGAN.label },
+                "sourceType" to if (sourceType in listOf("PDF", "BAWAAN", "CAMPURAN")) sourceType else "BAWAAN",
+                "totalQuestions" to safeTotal.toLong(),
+                "correctCount" to safeCorrect.toLong(),
+                "durationSeconds" to durationSeconds.coerceAtLeast(0).toLong(),
+                "earnedPoints" to earnedPoints,
+                "createdAt" to FieldValue.serverTimestamp()
+            )
+
+            val today = todayKey()
+            val yesterday = yesterdayKey()
+            val currentStreak = profile?.streakDays ?: 0L
+            val newStreak = when (profile?.lastPracticeDate) {
+                today -> currentStreak.coerceAtLeast(1L)
+                yesterday -> currentStreak + 1L
+                else -> 1L
+            }
+
+            val updatedBadges = (profile?.badges ?: emptyList()).toMutableSet()
+            val accuracyPct = (safeCorrect * 100) / safeTotal
+            if (accuracyPct >= 70) {
+                when (major) {
+                    Major.TKJ -> updatedBadges.add("ahli_subnetting")
+                    Major.DKV -> updatedBadges.add("master_grid")
+                    Major.PRODUKSI_FILM -> updatedBadges.add("sinematografer_angka")
+                    Major.RPL -> updatedBadges.add("algoritma_logis")
+                    Major.SMA -> if (accuracyPct >= 80) updatedBadges.add("penalar_snbt")
+                }
+            }
+            if (newStreak >= 7L) {
+                updatedBadges.add("streak_7")
+            }
+
+            val newPoints = (profile?.points ?: 0L) + earnedPoints
+            val batch = db.batch()
+            batch.set(attemptRef, attemptPayload)
+            batch.update(
+                db.collection("users").document(uid),
+                mapOf(
+                    "points" to newPoints,
+                    "streakDays" to newStreak,
+                    "lastPracticeDate" to today,
+                    "badges" to updatedBadges.take(20),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            batch.commit().await()
+
+            syncLeaderboard(
+                uid = uid,
+                displayName = profile?.name?.ifBlank { "Pelajar SoloTryOut" } ?: "Pelajar SoloTryOut",
+                major = major,
+                points = newPoints,
+                streakDays = newStreak,
+                badgeCount = updatedBadges.size.toLong(),
+                questionsSolved = safeTotal.toLong()
+            )
+
+            Result.success(earnedPoints)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    private suspend fun syncLeaderboard(
+        uid: String,
+        displayName: String,
+        major: Major,
+        points: Long,
+        streakDays: Long,
+        badgeCount: Long,
+        questionsSolved: Long
+    ) {
+        val lbRef = db.collection("leaderboard").document(uid)
+        try {
+            val snap = lbRef.get().await()
+            val prevSolved = snap.getLong("questionsSolved") ?: 0L
+            lbRef.set(
+                mapOf(
+                    "userId" to uid,
+                    "displayName" to displayName.take(80),
+                    "major" to major.name,
+                    "points" to points.coerceAtLeast(0L),
+                    "streakDays" to streakDays.coerceAtLeast(0L),
+                    "badgeCount" to badgeCount.coerceIn(0L, 20L),
+                    "questionsSolved" to (prevSolved + questionsSolved).coerceAtLeast(0L),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, lbRef.path)
+        }
+    }
+}

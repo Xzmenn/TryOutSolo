@@ -1,0 +1,6 @@
+{
+  "name": "SoloTryOut",
+  "description": "Platform latihan numerasi dan penalaran kuantitatif adaptif untuk siswa SMA dan SMK (RPL, TKJ, DKV, Produksi Film) dengan generator soal PDF berbasis AI.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
