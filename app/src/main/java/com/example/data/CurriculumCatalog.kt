@@ -69,7 +69,9 @@ object CurriculumCatalog {
             cpSummary = "Menggeneralisasi sifat bilangan berpangkat (termasuk pecahan), logaritma, dan konversi basis bilangan.",
             vocationalContext = "RPL: Biner/Hex • TKJ: Konversi IP & Skala dB • DKV: DPI/PPI • Film: Exposure stop",
             applicableMajors = Major.entries.toSet(),
-            orderIndex = 1
+            orderIndex = 1,
+            recommendedCount = 10,
+            recommendedMinutes = 15
         ),
         CurriculumTopic(
             id = "e_bilangan_barisan",
@@ -80,7 +82,9 @@ object CurriculumCatalog {
             cpSummary = "Menerapkan barisan & deret aritmetika/geometri dalam pertumbuhan nilai, rasio, dan bunga.",
             vocationalContext = "SMA: Pertumbuhan & bunga • RPL: Iterasi loop • DKV/Film: Skala bertingkat & frame rate",
             applicableMajors = Major.entries.toSet(),
-            orderIndex = 2
+            orderIndex = 2,
+            recommendedCount = 10,
+            recommendedMinutes = 15
         ),
         CurriculumTopic(
             id = "e_aljabar_spl",
@@ -91,7 +95,9 @@ object CurriculumCatalog {
             cpSummary = "Memodelkan sistem persamaan & pertidaksamaan linear untuk optimasi kendala.",
             vocationalContext = "TKJ: Subnetting CIDR/VLSM • RPL: Modulo & Boolean • DKV: Layout Grid • Film: Aspect Ratio 16:9 / 2.35:1",
             applicableMajors = Major.entries.toSet(),
-            orderIndex = 3
+            orderIndex = 3,
+            recommendedCount = 12,
+            recommendedMinutes = 15
         ),
         CurriculumTopic(
             id = "e_aljabar_kuadrat",
@@ -102,7 +108,9 @@ object CurriculumCatalog {
             cpSummary = "Menganalisis titik optimum fungsi kuadrat dan laju perubahan eksponensial.",
             vocationalContext = "SMA: Optimasi parabola • RPL: Pertumbuhan O(2^n) • DKV: Proporsi Golden Ratio • Film: Konversi durasi fps",
             applicableMajors = Major.entries.toSet(),
-            orderIndex = 4
+            orderIndex = 4,
+            recommendedCount = 12,
+            recommendedMinutes = 18
         ),
         CurriculumTopic(
             id = "e_geometri_trigonometri",
@@ -113,7 +121,9 @@ object CurriculumCatalog {
             cpSummary = "Menentukan perbandingan trigonometri dan memecahkan masalah jarak/sudut kontekstual.",
             vocationalContext = "TKJ: Sudut elevasi antena • DKV: Konversi px/mm & simetri • Film: FOV lensa & sudut kamera",
             applicableMajors = Major.entries.toSet(),
-            orderIndex = 5
+            orderIndex = 5,
+            recommendedCount = 10,
+            recommendedMinutes = 15
         ),
         CurriculumTopic(
             id = "e_statistika_peluang",
@@ -124,53 +134,63 @@ object CurriculumCatalog {
             cpSummary = "Membandingkan distribusi data (kuartil, jangkauan), diagram pencar, dan frekuensi harapan kejadian majemuk.",
             vocationalContext = "SMA: AKM Tabel/Grafik • RPL: Probabilitas bug • TKJ: Packet loss • DKV: Survei audiens",
             applicableMajors = Major.entries.toSet(),
-            orderIndex = 6
+            orderIndex = 6,
+            recommendedCount = 10,
+            recommendedMinutes = 15
         ),
 
         // === FASE F (Kelas 11 & 12 - Pendalaman Jurusan & Prasyarat SNBT) ===
         CurriculumTopic(
-            id = "f_finansial_anuitas",
-            title = "Matematika Finansial, Bunga Majemuk & Budgeting",
-            phaseLabel = "Fase F • Kelas 11–12",
-            grade = 11,
-            cpElement = CpElement.BILANGAN,
-            cpSummary = "Memodelkan pinjaman, investasi, anuitas, serta estimasi biaya produksi.",
-            vocationalContext = "Film: Budgeting & Cost per Scene • DKV: Biaya cetak per unit • SMA: Ekonomi kuantitatif SNBT",
-            applicableMajors = Major.entries.toSet(),
-            orderIndex = 7
-        ),
-        CurriculumTopic(
-            id = "f_matriks_fungsi",
-            title = "Matriks, Komposisi & Transformasi Fungsi",
+            id = "f_aljabar_fungsi",
+            title = "Aljabar & Fungsi",
             phaseLabel = "Fase F • Kelas 11–12",
             grade = 11,
             cpElement = CpElement.ALJABAR_FUNGSI,
-            cpSummary = "Mengoperasikan matriks, komposisi/invers fungsi, serta transformasi geometri (translasi, rotasi, dilatasi).",
-            vocationalContext = "RPL: Representasi array 2D • DKV: Transformasi kanvas & matriks warna • SMA: Fungsi komposisi SNBT",
+            cpSummary = "Mengoperasikan komposisi, invers fungsi, matematika finansial, serta pemodelan fungsi lanjutan.",
+            vocationalContext = "RPL: Transformasi data & fungsi • TKJ: Optimasi bandwidth • DKV/Film: Budgeting & scaling • SMA: Komposisi SNBT",
             applicableMajors = Major.entries.toSet(),
-            orderIndex = 8
+            orderIndex = 7,
+            recommendedCount = 15,
+            recommendedMinutes = 20
         ),
         CurriculumTopic(
-            id = "f_geometri_lingkaran",
-            title = "Lingkaran, Vektor & Geometri Ruang Lanjut",
+            id = "f_matriks_vektor",
+            title = "Matriks & Vektor",
             phaseLabel = "Fase F • Kelas 11–12",
-            grade = 12,
+            grade = 11,
             cpElement = CpElement.GEOMETRI,
-            cpSummary = "Menerapkan teorema lingkaran (busur, juring), vektor 2D/3D, serta pemodelan ruang.",
-            vocationalContext = "TKJ: Radius cakupan sinyal Wi-Fi • Film: Lighting cone & framing • SMA: Vektor & Lingkaran Tingkat Lanjut",
+            cpSummary = "Mengoperasikan matriks 2D/3D, determinan, transformasi geometri, serta vektor posisi & arah.",
+            vocationalContext = "RPL: Array 2D & grafika • DKV: Transformasi kanvas • TKJ: Vektor sinyal • Film: Lighting cone",
             applicableMajors = Major.entries.toSet(),
-            orderIndex = 9
+            orderIndex = 8,
+            recommendedCount = 10,
+            recommendedMinutes = 15
         ),
         CurriculumTopic(
-            id = "f_bivariat_kombinatorik",
-            title = "Statistika Bivariat, Korelasi & Kombinatorik SNBT",
+            id = "f_statistika_peluang",
+            title = "Statistika & Peluang",
             phaseLabel = "Fase F • Kelas 11–12",
             grade = 12,
             cpElement = CpElement.ANALISIS_DATA_PELUANG,
-            cpSummary = "Menyelidiki korelasi bivariat, permutasi/kombinasi, dan manajemen risiko berbasis peluang.",
-            vocationalContext = "TKJ: Throughput vs Latency • RPL: Error rate • Film: Box office & risiko • SMA: Penalaran Kuantitatif SNBT",
+            cpSummary = "Menyelidiki korelasi bivariat, regresi linear, dan peluang kejadian bersyarat.",
+            vocationalContext = "TKJ: Throughput vs Latency • RPL: Error rate • Film: Proyeksi audiens • SMA: Data Bivariat SNBT",
             applicableMajors = Major.entries.toSet(),
-            orderIndex = 10
+            orderIndex = 9,
+            recommendedCount = 12,
+            recommendedMinutes = 15
+        ),
+        CurriculumTopic(
+            id = "f_kombinatorik",
+            title = "Kombinatorik",
+            phaseLabel = "Fase F • Kelas 11–12",
+            grade = 12,
+            cpElement = CpElement.ANALISIS_DATA_PELUANG,
+            cpSummary = "Menerapkan kaidah pencacahan, permutasi, dan kombinasi pada pemodelan keputusan kuantitatif.",
+            vocationalContext = "RPL: Kompleksitas password/routing • TKJ: Redundansi link • SMA: Penalaran Kuantitatif SNBT",
+            applicableMajors = Major.entries.toSet(),
+            orderIndex = 10,
+            recommendedCount = 8,
+            recommendedMinutes = 10
         )
     )
 
@@ -241,7 +261,7 @@ object CurriculumCatalog {
                 "Urutan pemilihan tidak diperhatikan, jadi gunakan Kombinasi C(n, r).",
                 "Jumlahkan hasil C(4,2)×C(6,1) dan C(4,3)."
             ),
-            topic = "Statistika Bivariat, Korelasi & Kombinatorik SNBT",
+            topic = "Kombinatorik",
             cpElement = CpElement.ANALISIS_DATA_PELUANG.label,
             major = Major.SMA.name,
             grade = 12L,
@@ -263,11 +283,55 @@ object CurriculumCatalog {
                 "Susun dahulu komposisi f(g(x)) = 3(x + 4) - 2.",
                 "Selesaikan persamaan 3x + 10 = 19."
             ),
-            topic = "Matriks, Komposisi & Transformasi Fungsi",
+            topic = "Aljabar & Fungsi",
             cpElement = CpElement.ALJABAR_FUNGSI.label,
             major = Major.SMA.name,
             grade = 11L,
             difficulty = DifficultyLevel.SEDANG.label,
+            questionType = QuestionType.PENALARAN_KUANTITATIF.label,
+            sourceType = "BAWAAN"
+        ),
+        QuestionItem(
+            id = "bawaan_matriks_1",
+            questionText = "Dalam engine grafis 2D/transformasi kanvas, titik P(4, -2) ditranslasikan oleh vektor T = (3, 5) lalu didilatasi dengan pusat O(0,0) faktor skala k = 2. Di koordinat manakah titik P'' berada?",
+            options = listOf("(7, 3)", "(14, 6)", "(11, 8)", "(14, -6)"),
+            correctAnswer = "B",
+            explanations = listOf(
+                "Metode 1 (Transformasi Bertahap): Translasi P'(4+3, -2+5) = (7, 3). Dilatasi skala 2 dari pusat O: P''(2×7, 2×3) = (14, 6).",
+                "Metode 2 (Komposisi Matriks & Vektor): P'' = 2 · ([4, -2] + [3, 5]) = 2 · [7, 3] = [14, 6]."
+            ),
+            hints = listOf(
+                "Lakukan translasi terlebih dahulu dengan menjumlahkan vektor T ke titik P.",
+                "Titik hasil translasi adalah (4 + 3, -2 + 5).",
+                "Kalikan kedua koordinat hasil translasi dengan faktor skala k = 2."
+            ),
+            topic = "Matriks & Vektor",
+            cpElement = CpElement.GEOMETRI.label,
+            major = Major.RPL.name,
+            grade = 11L,
+            difficulty = DifficultyLevel.SEDANG.label,
+            questionType = QuestionType.NUMERASI_MURNI.label,
+            sourceType = "BAWAAN"
+        ),
+        QuestionItem(
+            id = "bawaan_statistika_1",
+            questionText = "Data latensi server (dalam ms) dari 5 pengujian adalah: 18, 22, 20, 25, dan 35. Jika satu pengujian tambahan mencatat 24 ms, berapakah perubahan rata-rata (mean) latensi tersebut?",
+            options = listOf("Tetap 24 ms", "Turun 1 ms", "Naik 1 ms", "Turun 2 ms"),
+            correctAnswer = "A",
+            explanations = listOf(
+                "Metode 1 (Hitung Mean Sebelum & Sesudah): Jumlah awal = 18+22+20+25+35 = 120, mean awal = 120/5 = 24 ms. Karena nilai baru tepat sama dengan mean awal (24 ms), mean baru = (120+24)/6 = 24 ms.",
+                "Metode 2 (Sifat Keseimbangan Mean): Menambahkan data yang nilainya tepat sama dengan rata-rata lama tidak mengubah rata-rata himpunan data."
+            ),
+            hints = listOf(
+                "Hitung rata-rata dari 5 data pertama terlebih dahulu.",
+                "Jumlah 18 + 22 + 20 + 25 + 35 = 120.",
+                "Bandingkan nilai data ke-6 (24 ms) dengan rata-rata 5 data pertama."
+            ),
+            topic = "Statistika & Peluang",
+            cpElement = CpElement.ANALISIS_DATA_PELUANG.label,
+            major = Major.TKJ.name,
+            grade = 12L,
+            difficulty = DifficultyLevel.MUDAH.label,
             questionType = QuestionType.PENALARAN_KUANTITATIF.label,
             sourceType = "BAWAAN"
         ),
@@ -551,13 +615,18 @@ object CurriculumCatalog {
         count: Int = 5
     ): List<QuestionItem> {
         val majorPool = builtInQuestions.filter { it.major == major.name }
-        val topicFiltered = if (!topicTitle.isNullOrBlank()) {
-            val exact = majorPool.filter { it.topic.equals(topicTitle, ignoreCase = true) }
-            if (exact.isNotEmpty()) exact else majorPool
+        val allTopicMatching = if (!topicTitle.isNullOrBlank()) {
+            val exactAll = builtInQuestions.filter {
+                it.topic.equals(topicTitle, ignoreCase = true) ||
+                    it.topic.contains(topicTitle, ignoreCase = true) ||
+                    topicTitle.contains(it.cpElement, ignoreCase = true)
+            }
+            val exactMajor = exactAll.filter { it.major == major.name }
+            (exactMajor + exactAll + majorPool).distinctBy { it.id }
         } else {
             majorPool
         }
-        val combined = (topicFiltered + builtInQuestions.filter { it.major != major.name }).distinctBy { it.id }
+        val combined = (allTopicMatching + builtInQuestions.filter { it.major != major.name }).distinctBy { it.id }
         return combined.take(count)
     }
 }

@@ -14,6 +14,8 @@ private const val TAG = "AppCheckInit"
 private const val DEBUG_TOKEN_EXTRA = "FIREBASE_APPCHECK_DEBUG_TOKEN"
 private const val DEBUG_STORE_PREFIX = "com.google.firebase.appcheck.debug.store."
 private const val DEBUG_SECRET_KEY = "com.google.firebase.appcheck.debug.DEBUG_SECRET"
+private const val META_PREFS_NAME = "solotryout_appcheck_meta"
+private const val KEY_EMULATOR_TOKEN_VERIFIED = "has_injected_debug_token"
 private const val RECAPTCHA_SITE_KEY_RES = "recaptcha_site_key"
 
 fun configureAppCheck(context: Context, intent: Intent?) {
@@ -25,37 +27,46 @@ fun configureAppCheck(context: Context, intent: Intent?) {
         if (BuildConfig.DEBUG) {
             val debugToken = intent?.getStringExtra(DEBUG_TOKEN_EXTRA)
             val persistenceKey = FirebaseApp.getInstance().persistenceKey
-            val prefs = context.getSharedPreferences(
+            val debugPrefs = context.getSharedPreferences(
                 "$DEBUG_STORE_PREFIX$persistenceKey",
+                Context.MODE_PRIVATE
+            )
+            val metaPrefs = context.getSharedPreferences(
+                META_PREFS_NAME,
                 Context.MODE_PRIVATE
             )
 
             if (!debugToken.isNullOrEmpty()) {
-                prefs.edit()
+                debugPrefs.edit()
                     .putString(DEBUG_SECRET_KEY, debugToken)
                     .commit()
-                Log.d(TAG, "App Check debug secret configured successfully.")
+                metaPrefs.edit()
+                    .putBoolean(KEY_EMULATOR_TOKEN_VERIFIED, true)
+                    .commit()
+                Log.d(TAG, "App Check debug secret configured from Intent extra.")
                 FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
                     DebugAppCheckProviderFactory.getInstance()
                 )
-                Log.d(TAG, "DebugAppCheckProviderFactory installed.")
+            } else if (metaPrefs.getBoolean(KEY_EMULATOR_TOKEN_VERIFIED, false) &&
+                !debugPrefs.getString(DEBUG_SECRET_KEY, null).isNullOrEmpty()
+            ) {
+                Log.d(TAG, "Using verified emulator debug secret from SharedPreferences.")
+                FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
+                    DebugAppCheckProviderFactory.getInstance()
+                )
             } else {
-                val persistedSecret = prefs.getString(DEBUG_SECRET_KEY, null)
-                if (!persistedSecret.isNullOrEmpty()) {
+                // Physical device without emulator Intent debug token:
+                // Remove any stale auto-generated debug secret from earlier installs
+                // so App Check uses reCAPTCHA Enterprise cleanly.
+                if (debugPrefs.contains(DEBUG_SECRET_KEY)) {
+                    debugPrefs.edit().remove(DEBUG_SECRET_KEY).commit()
+                }
+                val installedRecaptcha = installRecaptchaProviderIfAvailable(context)
+                if (!installedRecaptcha) {
+                    Log.w(TAG, "No debug token or reCAPTCHA key found; falling back to DebugAppCheckProviderFactory.")
                     FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
                         DebugAppCheckProviderFactory.getInstance()
                     )
-                    Log.d(TAG, "DebugAppCheckProviderFactory installed from persisted debug secret.")
-                } else {
-                    // Sideloaded debug APK on physical device without emulator Intent debug token:
-                    // use provisioned reCAPTCHA Enterprise site key if available.
-                    val installedRecaptcha = installRecaptchaProviderIfAvailable(context)
-                    if (!installedRecaptcha) {
-                        Log.w(TAG, "No debug token or reCAPTCHA key found; falling back to DebugAppCheckProviderFactory.")
-                        FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
-                            DebugAppCheckProviderFactory.getInstance()
-                        )
-                    }
                 }
             }
         } else {

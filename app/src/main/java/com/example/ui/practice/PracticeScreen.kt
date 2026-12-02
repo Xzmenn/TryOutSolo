@@ -151,27 +151,28 @@ fun PracticeScreen(
                     val timeValue = state.remainingSeconds ?: state.elapsedSeconds
                     val mm = timeValue / 60
                     val ss = timeValue % 60
+                    val isUrgent = state.remainingSeconds != null && state.remainingSeconds < 60
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                         modifier = Modifier
                             .clip(RoundedCornerShape(50))
-                            .background(MaterialTheme.colorScheme.surfaceVariant)
+                            .background(
+                                if (isUrgent) ErrorContainer
+                                else MaterialTheme.colorScheme.primaryContainer
+                            )
                             .padding(horizontal = 10.dp, vertical = 6.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Timer,
                             contentDescription = "Waktu",
                             modifier = Modifier.size(16.dp),
-                            tint = if (state.remainingSeconds != null && state.remainingSeconds < 60) {
-                                ErrorRed
-                            } else {
-                                MaterialTheme.colorScheme.primary
-                            }
+                            tint = if (isUrgent) ErrorRed else MaterialTheme.colorScheme.primary
                         )
                         Text(
                             text = String.format("%02d:%02d", mm, ss),
-                            style = MaterialTheme.typography.labelMedium.copy(fontFamily = JetBrainsMonoFamily)
+                            style = MaterialTheme.typography.labelMedium.copy(fontFamily = JetBrainsMonoFamily),
+                            color = if (isUrgent) ErrorRed else MaterialTheme.colorScheme.primary
                         )
                     }
                     IconButton(
@@ -196,7 +197,7 @@ fun PracticeScreen(
         },
         bottomBar = {
             Surface(
-                tonalElevation = 2.dp,
+                color = MaterialTheme.colorScheme.surface,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
             ) {
                 Row(
@@ -206,46 +207,51 @@ fun PracticeScreen(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    OutlinedButton(
-                        onClick = { onNavigateQuestion(state.currentIndex - 1) },
-                        enabled = state.currentIndex > 0,
-                        modifier = Modifier.height(48.dp)
-                    ) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Sebelumnya")
+                    if (state.currentIndex > 0) {
+                        OutlinedButton(
+                            onClick = { onNavigateQuestion(state.currentIndex - 1) },
+                            shape = RoundedCornerShape(50),
+                            modifier = Modifier.height(50.dp)
+                        ) {
+                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Sebelumnya")
+                        }
                     }
 
                     if (!isChecked) {
                         Button(
                             onClick = { onCheckAnswer(state.currentIndex) },
                             enabled = selectedLetter != null,
+                            shape = RoundedCornerShape(50),
                             modifier = Modifier
                                 .weight(1f)
-                                .height(48.dp)
+                                .height(50.dp)
                                 .testTag("check_answer_button")
                         ) {
-                            Text("Periksa Jawaban")
+                            Text("Periksa Jawaban", style = MaterialTheme.typography.titleSmall)
                         }
                     } else if (state.currentIndex < state.questions.lastIndex) {
                         Button(
                             onClick = { onNavigateQuestion(state.currentIndex + 1) },
+                            shape = RoundedCornerShape(50),
                             modifier = Modifier
                                 .weight(1f)
-                                .height(48.dp)
+                                .height(50.dp)
                                 .testTag("next_question_button")
                         ) {
-                            Text("Soal Berikutnya")
+                            Text("Soal Berikutnya", style = MaterialTheme.typography.titleSmall)
                             Spacer(modifier = Modifier.width(6.dp))
                             Icon(Icons.AutoMirrored.Rounded.ArrowForward, contentDescription = null)
                         }
                     } else {
                         Button(
                             onClick = onFinishSession,
+                            shape = RoundedCornerShape(50),
                             modifier = Modifier
                                 .weight(1f)
-                                .height(48.dp)
+                                .height(50.dp)
                                 .testTag("finish_practice_button")
                         ) {
-                            Text("Selesaikan Sesi")
+                            Text("Selesaikan Sesi", style = MaterialTheme.typography.titleSmall)
                         }
                     }
                 }
@@ -361,6 +367,8 @@ fun PracticeScreen(
                 OutlinedButton(
                     onClick = { onRequestHint(state.currentIndex) },
                     enabled = hintLevel < 3,
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary),
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(48.dp)

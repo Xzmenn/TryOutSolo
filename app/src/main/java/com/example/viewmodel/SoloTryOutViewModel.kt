@@ -323,31 +323,37 @@ class SoloTryOutViewModel(
         major: Major,
         topicTitle: String? = null,
         cpElement: String? = null,
-        savedPdfQuestions: List<QuestionItem> = emptyList()
+        savedPdfQuestions: List<QuestionItem> = emptyList(),
+        requestedCount: Int? = null
     ) {
         val pool = when (mode) {
             PracticeMode.PDF_SAYA -> {
                 val pdfOnly = savedPdfQuestions.filter { it.sourceType == "PDF" }
-                if (pdfOnly.isNotEmpty()) pdfOnly.take(10) else savedPdfQuestions.take(10)
+                if (pdfOnly.isNotEmpty()) pdfOnly.take(requestedCount ?: 10) else savedPdfQuestions.take(requestedCount ?: 10)
             }
             PracticeMode.KILAT -> {
-                (savedPdfQuestions + CurriculumCatalog.questionsForMode(major, count = 12))
-                    .distinctBy { it.questionText }
-                    .shuffled()
-                    .take(5)
-            }
-            PracticeMode.SIMULASI -> {
-                (CurriculumCatalog.questionsForMode(major, topicTitle, count = 10) + savedPdfQuestions)
-                    .distinctBy { it.questionText }
-                    .take(10)
-            }
-            PracticeMode.FOKUS -> {
                 val matchingSaved = savedPdfQuestions.filter {
                     topicTitle == null || it.topic.contains(topicTitle, ignoreCase = true)
                 }
-                (matchingSaved + CurriculumCatalog.questionsForMode(major, topicTitle, count = 6))
+                val builtIn = CurriculumCatalog.questionsForMode(major, topicTitle, count = 12)
+                (matchingSaved + builtIn)
                     .distinctBy { it.questionText }
-                    .take(6)
+                    .take(requestedCount ?: 5)
+            }
+            PracticeMode.SIMULASI -> {
+                val target = requestedCount ?: 10
+                (CurriculumCatalog.questionsForMode(major, topicTitle, count = target) + savedPdfQuestions)
+                    .distinctBy { it.questionText }
+                    .take(target)
+            }
+            PracticeMode.FOKUS -> {
+                val target = requestedCount ?: 6
+                val matchingSaved = savedPdfQuestions.filter {
+                    topicTitle == null || it.topic.contains(topicTitle, ignoreCase = true)
+                }
+                (matchingSaved + CurriculumCatalog.questionsForMode(major, topicTitle, count = target))
+                    .distinctBy { it.questionText }
+                    .take(target)
             }
         }
 

@@ -72,6 +72,7 @@ import com.example.ui.onboarding.OnboardingAndSetupScreen
 import com.example.ui.onboarding.SplashOverlay
 import com.example.ui.pdf.PdfUploadModalSheet
 import com.example.ui.practice.PracticeScreen
+import com.example.ui.practice.TopicSelectionScreen
 import com.example.ui.theme.SoloTryOutTheme
 import com.example.util.NetworkMonitor
 import com.example.util.configureAppCheck
@@ -181,6 +182,7 @@ private fun AuthenticatedSoloTryOutApp(
     val leaderboard = (leaderboardState as? UiState.Success)?.data ?: emptyList()
 
     var currentTab by rememberSaveable { mutableStateOf(MainTab.DASBOR) }
+    var topicSelectionMode by rememberSaveable { mutableStateOf<PracticeMode?>(null) }
     var showPdfModal by remember { mutableStateOf(false) }
     var pdfInitialTopic by remember { mutableStateOf("") }
     var snackbarOverrideMessage by remember { mutableStateOf<String?>(null) }
@@ -233,6 +235,27 @@ private fun AuthenticatedSoloTryOutApp(
                     onToggleFavorite = { q -> viewModel.toggleFavoriteQuestion(q) },
                     onFinishSession = { viewModel.finishPracticeSession(profile) },
                     onClose = { viewModel.closePracticeSession() }
+                )
+            }
+
+            topicSelectionMode != null -> {
+                val activeMode = topicSelectionMode!!
+                TopicSelectionScreen(
+                    mode = activeMode,
+                    major = activeMajor,
+                    userGrade = userGrade,
+                    onSelectTopicAndStart = { topic ->
+                        topicSelectionMode = null
+                        viewModel.startPracticeMode(
+                            mode = activeMode,
+                            major = activeMajor,
+                            topicTitle = topic.title,
+                            cpElement = topic.cpElement.label,
+                            savedPdfQuestions = savedQuestions,
+                            requestedCount = if (activeMode == PracticeMode.KILAT) 5 else topic.recommendedCount
+                        )
+                    },
+                    onClose = { topicSelectionMode = null }
                 )
             }
 
@@ -336,12 +359,16 @@ private fun AuthenticatedSoloTryOutApp(
                                                 showPdfModal = true
                                             },
                                             onStartPracticeMode = { mode, topic ->
-                                                viewModel.startPracticeMode(
-                                                    mode = mode,
-                                                    major = activeMajor,
-                                                    topicTitle = topic,
-                                                    savedPdfQuestions = savedQuestions
-                                                )
+                                                if (topic == null && mode != PracticeMode.PDF_SAYA) {
+                                                    topicSelectionMode = mode
+                                                } else {
+                                                    viewModel.startPracticeMode(
+                                                        mode = mode,
+                                                        major = activeMajor,
+                                                        topicTitle = topic,
+                                                        savedPdfQuestions = savedQuestions
+                                                    )
+                                                }
                                             },
                                             onPracticeCustomQuestions = { title, list ->
                                                 viewModel.startPracticeWithQuestions(

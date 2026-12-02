@@ -192,7 +192,9 @@ data class CurriculumTopic(
     val cpSummary: String,
     val vocationalContext: String,
     val applicableMajors: Set<Major>,
-    val orderIndex: Int
+    val orderIndex: Int,
+    val recommendedCount: Int = 10,
+    val recommendedMinutes: Int = 15
 )
 
 data class BadgeDefinition(
