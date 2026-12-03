@@ -1,0 +1,275 @@
+ PROMPT UPDATE v2.1
+
+PROMPT UPDATE v2.1
+==================
+
+🎯 Tujuan Update
+----------------
+
+Meningkatkan keamanan data & performa aplikasi melalui pemisahan master key, enkripsi AES-256, lazy loading menu, optimisasi animasi, dan pembersihan file yang tidak terpakai.
+
+* * *
+
+1\. 🔐 KEAMANAN — Master Key Terpisah
+-------------------------------------
+
+### 1.1 Lokasi Master Key
+
+*   **DILARANG** menyimpan master key di dalam folder aplikasi (`/app`, `/src`, `/assets`, dll).
+*   Master key **WAJIB** disimpan di **luar folder aplikasi**, contoh lokasi yang diizinkan:
+    *   Linux/macOS: `~/.config/[app-name]/master.key` atau `/etc/[app-name]/master.key`
+    *   Windows: `%APPDATA%\[AppName]\master.key`
+    *   Atau path absolut khusus yang di-set via **environment variable** (`APP_MASTER_KEY_PATH`).
+*   Aplikasi membaca master key **saat runtime** dari path tersebut — **bukan** dari file yang di-bundle.
+*   Jika file master key tidak ditemukan → aplikasi **menolak start** dengan error yang jelas (bukan fallback ke key default).
+
+### 1.2 Pemisahan Key
+
+*   **Master Key (Enkripsi)** dan **Key Non-Enkripsi** (misal: konfigurasi publik, token sesi, salt) **HARUS dipisah** ke file/modul yang berbeda.
+*   Jangan pernah mencampur keduanya dalam satu file, satu objek, atau satu constant block.
+*   Struktur yang disarankan:
+
+    /config
+      ├── master.key           ← di LUAR folder app (runtime load)
+      └── app.config.json      ← konfigurasi non-sensitif
+    /secure
+      └── crypto.js            ← loader master key (baca dari luar app)
+    
+
+### 1.3 Environment Variable
+
+*   Path master key **wajib** dibaca dari `.env` (di luar repo) atau environment variable sistem.
+*   Contoh:
+
+    APP_MASTER_KEY_PATH=/home/user/.config/myapp/master.key
+    
+
+* * *
+
+2\. 🔒 ENKRIPSI DATA — AES-256
+------------------------------
+
+### 2.1 Standar Enkripsi
+
+*   Algoritma **WAJIB**: **AES-256-GCM** (authenticated encryption) — bukan AES-256-CBC.
+*   **IV (Initialization Vector)** harus **unik & acak** per enkripsi (16 byte, dari `crypto.randomBytes`).
+*   **Auth Tag** wajib disimpan bersama ciphertext untuk verifikasi integritas.
+*   Format penyimpanan yang disarankan:
+
+    [IV (16B)] + [AuthTag (16B)] + [Ciphertext]
+    
+
+lalu di-encode Base64 saat disimpan ke storage.
+
+### 2.2 Ruang Lingkup Enkripsi
+
+Data yang **WAJIB** dienkripsi:
+
+*   Data user / kredensial
+*   Token API
+*   Data sensitif di local storage / database lokal
+*   File konfigurasi yang mengandung secret
+
+Data yang **TIDAK** perlu dienkripsi (dipisah):
+
+*   Konfigurasi publik (base URL, versi app, theme)
+*   Cache non-sensitif
+*   Log (dengan syarat tidak mengandung PII)
+
+### 2.3 Implementasi
+
+*   Gunakan modul native `crypto` (Node.js) atau `Web Crypto API` (browser) — hindari library yang tidak teraudit.
+*   Enkripsi & dekripsi **hanya** di layer service/utility, bukan tersebar di komponen.
+*   Fungsi util wajib:
+
+    encrypt(plainText)   → string (base64)
+    decrypt(cipherText)  → string
+    
+
+*   Error dekripsi (auth tag gagal) → **tidak boleh** expose ciphertext ke UI.
+
+* * *
+
+3\. ⚡ SISTEM — Lazy Loading Menu
+--------------------------------
+
+### 3.1 Prinsip
+
+*   **Hanya menu yang sedang dibuka yang di-load.** Menu lain **tidak boleh** di-init, di-fetch, atau di-render sebelum dibutuhkan.
+*   Gunakan **dynamic import** / **code-splitting**:
+
+    // ✅ BENAR — lazy load
+    const Dashboard = () => import('./pages/Dashboard.vue');
+    
+    // ❌ SALAH — eager load semua
+    import Dashboard from './pages/Dashboard.vue';
+    import Reports from './pages/Reports.vue';
+    
+
+### 3.2 Aturan Pemuatan
+
+*   Data (API call) hanya dipanggil **saat menu aktif** dan **di-cache** setelah load pertama.
+*   Menu yang di-close → **boleh** di-unmount / dibersihkan dari memori.
+*   Router **wajib** menggunakan lazy route definition.
+*   Jika ada dependency yang harus di-preload (misal menu default), cukup **1 menu awal saja**.
+
+### 3.3 Ukuran Bundle
+
+*   Setiap menu → chunk terpisah.
+*   Bundle awal (initial load) **maksimal** hanya berisi: shell, layout, router, auth guard.
+*   Hindari import library berat di root — pindahkan ke chunk menu terkait.
+
+* * *
+
+4\. 🎬 OPTIMISASI ANIMASI
+-------------------------
+
+### 4.1 Prinsip
+
+*   Animasi **tidak boleh** memblokir render menu / interaksi user.
+*   Gunakan animasi yang **GPU-accelerated**: hanya `transform` dan `opacity`. Hindari animasi `width`, `height`, `top`, `left`, `margin` (cause reflow).
+
+### 4.2 Standar Durasi & Easing
+
+Jenis Animasi
+
+Durasi
+
+Easing
+
+Micro-interaction (hover, click)
+
+100–150ms
+
+`ease-out`
+
+Transisi menu / page
+
+200–250ms
+
+`cubic-bezier(0.4, 0, 0.2, 1)`
+
+Modal / dialog
+
+250–300ms
+
+`ease-out`
+
+Loading skeleton
+
+≥ 400ms
+
+linear
+
+### 4.3 Aturan Teknis
+
+*   Aktifkan `will-change: transform` **hanya** saat animasi berjalan (bukan permanen).
+*   Gunakan `requestAnimationFrame` untuk animasi JS.
+*   Hormati `prefers-reduced-motion` → matikan animasi dekoratif.
+*   Animasi transisi menu **tidak boleh** menunda data fetching — fetch paralel saat animasi berjalan.
+*   Hindari animasi pada elemen list panjang → gunakan virtual scroll jika perlu.
+
+### 4.4 Hapus Animasi Tidak Penting (WAJIB)
+
+*   **Hapus semua animasi dekoratif** yang tidak memiliki fungsi UX jelas (contoh: bounce berlebihan, parallax tanpa tujuan, fade berulang, animasi background infinite, shimmer berlebihan, wobble, pulse dekoratif).
+*   Animasi yang **diizinkan hanya**:
+    *   Feedback interaksi (hover, tap, focus)
+    *   Transisi antar halaman / menu
+    *   Loading indicator (seperlunya)
+    *   Notifikasi muncul/hilang
+*   Jika ragu apakah animasi perlu → **hapus**. Prinsip: _less is more_.
+*   Hapus animasi infinite loop di background (boros CPU/GPU & baterai).
+*   Hapus library animasi berat jika hanya dipakai untuk efek dekoratif — ganti dengan CSS transition sederhana.
+
+### 4.5 Perbaikan Wajib
+
+*   ☐ Hapus animasi yang tidak esensial.
+*   ☐ Ganti animasi layout-based ke `transform`.
+*   ☐ Debounce animasi scroll & resize.
+*   ☐ Pastikan tidak ada animasi infinite loop di background.
+
+* * *
+
+5\. 🧹 PEMBERSIHAN FILE TIDAK TERPAKAI (WAJIB)
+----------------------------------------------
+
+### 5.1 Prinsip
+
+*   Jika di dalam project **terdapat banyak file** (komponen, util, style, asset, modul lama), maka file yang **tidak terpakai HARUS dihapus** — jangan dibiarkan menumpuk.
+*   Tidak boleh ada file _dead code_, file backup (`*.bak`, `*.old`, `*.copy`, `*_v1`, `*_final`, `*_fix`), atau file eksperimen yang tertinggal.
+*   File yang tidak di-import, tidak direferensikan, atau tidak dipanggil di mana pun → **hapus**.
+
+### 5.2 Yang Harus Dihapus
+
+*   File komponen / view / page yang **tidak dipakai** di router atau parent.
+*   File util / helper yang **tidak di-import** di mana pun.
+*   File style / CSS / SCSS yang **tidak dipakai** (orphan stylesheet).
+*   Asset (gambar, font, ikon, video) yang **tidak direferensikan** di kode.
+*   File duplikat (nama beda, isi sama).
+*   File backup / versi lama / eksperimen (`*.bak`, `*.old`, `copy of*`, `*-backup.*`, `*-test.*` yang tidak dipakai test runner).
+*   Dependency di `package.json` yang **tidak digunakan** di kode (unused dependencies).
+*   File konfigurasi lama yang sudah digantikan (misal: `webpack.config.old.js`).
+*   Folder kosong setelah pembersihan.
+
+### 5.3 Cara Menemukan File Tidak Terpakai
+
+*   Gunakan tool analisis: `knip`, `depcheck`, `ts-prune` (TypeScript), `unimported`, atau `vulture` (Python).
+*   Gunakan `git grep` untuk cek referensi nama file sebelum hapus.
+*   Cek dengan bundle analyzer: file yang tidak masuk output → kemungkinan tidak terpakai.
+
+### 5.4 Aturan Sebelum Hapus
+
+*   Pastikan file benar-benar **tidak dipakai** (cek import, dynamic import, referensi string path, konfigurasi build, test).
+*   Commit dulu kondisi sebelum bersih-bersih → mudah rollback jika salah hapus.
+*   Hapus per batch (per folder / per tipe) → lebih mudah dilacak.
+*   Jalankan build + test setelah hapus → pastikan tidak ada yang rusak.
+
+* * *
+
+6\. ✅ CHECKLIST SEBELUM RELEASE
+-------------------------------
+
+*   ☐ Master key **tidak ada** di dalam repo / folder app (cek dengan `git grep`).
+*   ☐ Master key dibaca dari env / luar folder → aplikasi gagal start jika hilang.
+*   ☐ Master key enkripsi & key non-enkripsi **berada di file berbeda**.
+*   ☐ Enkripsi menggunakan **AES-256-GCM**, IV unik per operasi.
+*   ☐ Route menu menggunakan **lazy import**.
+*   ☐ Hanya **1 menu default** yang di-load saat startup.
+*   ☐ Animasi hanya `transform`/`opacity`, durasi sesuai tabel.
+*   ☐ **Animasi dekoratif sudah dihapus** (tidak ada infinite loop di background).
+*   ☐ `prefers-reduced-motion` dihormati.
+*   ☐ Bundle analyzer menunjukkan tiap menu = **chunk terpisah**.
+*   ☐ **File tidak terpakai sudah dihapus** (komponen, util, style, asset, backup).
+*   ☐ **Unused dependencies** sudah dihapus dari `package.json`.
+*   ☐ Tidak ada folder kosong & file backup tertinggal.
+*   ☐ Build sukses & test lulus setelah pembersihan.
+
+* * *
+
+7\. 📁 STRUKTUR FILE YANG Diharapkan
+------------------------------------
+
+    /home/user/.config/myapp/
+    └── master.key                  ← DI LUAR FOLDER APP (runtime)
+    
+    project-root/
+    ├── .env                        ← tidak di-commit
+    ├── src/
+    │   ├── secure/
+    │   │   ├── crypto.js           ← loader + encrypt/decrypt AES-256
+    │   │   └── keyLoader.js        ← baca master key dari path env
+    │   ├── config/
+    │   │   └── app.config.js       ← key non-enkripsi (terpisah)
+    │   ├── router/
+    │   │   └── index.js            ← lazy routes
+    │   └── pages/
+    │       ├── Dashboard.vue
+    │       └── Reports.vue
+    └── .gitignore                  ← exclude .env & *.key
+    
+
+* * *
+
+**Versi:** 2.1  
+**Fokus:** Security (AES-256 + key separation) · Performance (lazy load + animasi) · Cleanup (hapus animasi & file tak terpakai)  
+**Breaking Change:** Ya — path master key berubah, wajib migrasi. Pembersihan file & animasi dapat mengubah struktur project.

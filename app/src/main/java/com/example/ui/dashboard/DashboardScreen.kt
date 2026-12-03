@@ -27,7 +27,6 @@ import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.CenterFocusStrong
-import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.Notifications
@@ -78,8 +77,6 @@ import com.example.model.UiState
 import com.example.model.UserProfile
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.SuccessGreen
-import com.example.ui.theme.WarningAmber
-import com.example.ui.theme.WarningContainer
 import com.example.ui.theme.majorAccentColor
 import com.example.ui.theme.majorAccentContainerColor
 
@@ -88,7 +85,6 @@ import com.example.ui.theme.majorAccentContainerColor
 fun DashboardScreen(
     profile: UserProfile?,
     major: Major,
-    isOnline: Boolean,
     pdfUploads: List<PdfUpload>,
     attempts: List<PracticeAttempt>,
     notifications: List<String>,
@@ -166,28 +162,6 @@ fun DashboardScreen(
                     ) {
                         Icon(Icons.Rounded.Tune, contentDescription = "Pengaturan jurusan dan akun")
                     }
-                }
-            }
-        }
-
-        // Offline Indicator Banner (when offline)
-        if (!isOnline) {
-            item {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(WarningContainer)
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Icon(Icons.Rounded.CloudOff, contentDescription = null, tint = WarningAmber, modifier = Modifier.size(18.dp))
-                    Text(
-                        text = "Mode Offline aktif. Soal bawaan & Bank Soal PDF tersimpan tetap bisa dikerjakan.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = WarningAmber
-                    )
                 }
             }
         }
@@ -325,7 +299,6 @@ fun DashboardScreen(
                     }
                     Button(
                         onClick = onOpenUploadPdf,
-                        enabled = isOnline,
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(48.dp)
@@ -333,7 +306,7 @@ fun DashboardScreen(
                     ) {
                         Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text(if (isOnline) "Upload PDF & Buat Soal" else "Butuh Internet untuk Generate PDF")
+                        Text("Upload PDF & Buat Soal")
                     }
                 }
             }
@@ -383,7 +356,7 @@ fun DashboardScreen(
             }
         }
 
-        // 6. Adaptive AI Recommendations (DeepSeek AI)
+        // 6. Adaptive AI Recommendations (OpenRouter AI)
         item {
             Card(
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -412,7 +385,6 @@ fun DashboardScreen(
                         null -> {
                             OutlinedButton(
                                 onClick = onLoadAdaptiveRecommendations,
-                                enabled = isOnline,
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(48.dp)
@@ -537,7 +509,7 @@ fun DashboardScreen(
             }
         }
 
-        // 8. Info TKA / SNBT & Kurikulum Kemendikdasmen (DeepSeek AI + rujukan resmi)
+        // 8. Info TKA / SNBT & Kurikulum Kemendikdasmen (OpenRouter AI + rujukan resmi)
         item {
             Card(
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -573,7 +545,6 @@ fun DashboardScreen(
                                     customExamQuery = preset
                                     onFetchExamInfo(preset)
                                 },
-                                enabled = isOnline,
                                 label = { Text(preset, maxLines = 1) }
                             )
                         }
@@ -593,7 +564,7 @@ fun DashboardScreen(
                             onClick = {
                                 if (customExamQuery.isNotBlank()) onFetchExamInfo(customExamQuery)
                             },
-                            enabled = isOnline && customExamQuery.isNotBlank(),
+                            enabled = customExamQuery.isNotBlank(),
                             modifier = Modifier
                                 .height(54.dp)
                                 .testTag("search_exam_info_button")

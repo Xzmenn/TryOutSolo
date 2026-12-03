@@ -115,6 +115,14 @@ class SoloTryOutViewModel(
     val leaderboardState: StateFlow<UiState<List<LeaderboardEntry>>> =
         repository.observeLeaderboard(currentUserId).toUiStateFlow()
 
+    // Fallback flows untuk lazy loading menu saat tab belum diaktifkan (PROMPT UPDATE v2.1)
+    val emptyQuestionsState: StateFlow<UiState<List<QuestionItem>>> =
+        MutableStateFlow(UiState.Success(emptyList()))
+    val emptyAttemptsState: StateFlow<UiState<List<PracticeAttempt>>> =
+        MutableStateFlow(UiState.Success(emptyList()))
+    val emptyLeaderboardState: StateFlow<UiState<List<LeaderboardEntry>>> =
+        MutableStateFlow(UiState.Success(emptyList()))
+
     private val _pdfFlowState = MutableStateFlow(PdfFlowState())
     val pdfFlowState: StateFlow<PdfFlowState> = _pdfFlowState.asStateFlow()
 
@@ -455,7 +463,7 @@ class SoloTryOutViewModel(
             it.copy(hintLevelShown = it.hintLevelShown + (index to nextLevel))
         }
 
-        // If built-in hints don't cover this level, fetch fast AI hint via DeepSeek
+        // If built-in hints don't cover this level, fetch fast AI hint via OpenRouter
         if (question.hints.size < nextLevel) {
             if (state.loadingHintIndex == index) return
             viewModelScope.launch {
@@ -517,7 +525,7 @@ class SoloTryOutViewModel(
         _practiceState.value = PracticeSessionState()
     }
 
-    // --- ADAPTIVE AI RECOMMENDATIONS (DeepSeek) ---
+    // --- ADAPTIVE AI RECOMMENDATIONS (OpenRouter) ---
     fun loadAdaptiveRecommendations(profile: UserProfile?, attempts: List<PracticeAttempt>) {
         if (_adaptiveRecommendations.value is UiState.Loading) return
         val major = Major.fromRaw(profile?.major)
@@ -553,7 +561,7 @@ class SoloTryOutViewModel(
         }
     }
 
-    // --- EXAM & CURRICULUM INFO (DeepSeek) ---
+    // --- EXAM & CURRICULUM INFO (OpenRouter) ---
     fun fetchGroundedExamInfo(major: Major, query: String) {
         if (_examInfoState.value is UiState.Loading) return
         viewModelScope.launch {

@@ -21,7 +21,7 @@ import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.FirebaseFirestoreSettings
 import com.google.firebase.firestore.Query
-import com.google.firebase.firestore.persistentCacheSettings
+import com.google.firebase.firestore.memoryCacheSettings
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
@@ -49,7 +49,7 @@ class SoloTryOutRepository(
             val instance = FirebaseFirestore.getInstance(dbId)
             try {
                 instance.firestoreSettings = FirebaseFirestoreSettings.Builder()
-                    .setLocalCacheSettings(persistentCacheSettings {})
+                    .setLocalCacheSettings(memoryCacheSettings {})
                     .build()
             } catch (_: Exception) {
                 // Settings may already be locked if instance was previously accessed

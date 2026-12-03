@@ -2,6 +2,15 @@ package com.example.ui.practice
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -13,10 +22,15 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -76,12 +90,14 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.example.config.AppConfig
 import com.example.model.QuestionItem
 import com.example.ui.theme.ErrorContainer
 import com.example.ui.theme.ErrorRed
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.SuccessContainer
 import com.example.ui.theme.SuccessGreen
+import com.example.util.rememberReduceMotionEnabled
 import com.example.viewmodel.PracticeSessionState
 
 private data class SketchStroke(
@@ -105,6 +121,7 @@ fun PracticeScreen(
 ) {
     BackHandler { onClose() }
 
+    val reduceMotion = rememberReduceMotionEnabled()
     var showScratchpad by remember { mutableStateOf(false) }
 
     if (state.isFinished) {
@@ -127,6 +144,7 @@ fun PracticeScreen(
     val isFav = question.favorite || (question.questionText in favoriteQuestionTexts)
 
     Scaffold(
+        contentWindowInsets = WindowInsets.safeDrawing,
         topBar = {
             TopAppBar(
                 title = {
@@ -204,6 +222,8 @@ fun PracticeScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .navigationBarsPadding()
+                        .imePadding()
                         .padding(horizontal = 16.dp, vertical = 12.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalAlignment = Alignment.CenterVertically
@@ -388,7 +408,37 @@ fun PracticeScreen(
                     )
                 }
 
-                AnimatedVisibility(visible = hintLevel > 0) {
+                val reflowEnter = remember(reduceMotion) {
+                    if (reduceMotion) {
+                        EnterTransition.None
+                    } else {
+                        val easing = CubicBezierEasing(0.4f, 0.0f, 0.2f, 1.0f)
+                        expandVertically(
+                            expandFrom = Alignment.Top,
+                            animationSpec = tween(durationMillis = AppConfig.DURATION_PAGE_TRANSITION_MS, easing = easing)
+                        ) + fadeIn(
+                            animationSpec = tween(durationMillis = AppConfig.DURATION_MICRO_INTERACTION_MS, easing = FastOutSlowInEasing)
+                        )
+                    }
+                }
+                val reflowExit = remember(reduceMotion) {
+                    if (reduceMotion) {
+                        ExitTransition.None
+                    } else {
+                        shrinkVertically(
+                            shrinkTowards = Alignment.Top,
+                            animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing)
+                        ) + fadeOut(
+                            animationSpec = tween(durationMillis = AppConfig.DURATION_MICRO_INTERACTION_MS)
+                        )
+                    }
+                }
+
+                AnimatedVisibility(
+                    visible = hintLevel > 0,
+                    enter = reflowEnter,
+                    exit = reflowExit
+                ) {
                     Card(
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
@@ -425,7 +475,11 @@ fun PracticeScreen(
                 }
 
                 // Multi-Method Explanations + Mode Kilat Micro-Feedback
-                AnimatedVisibility(visible = isChecked) {
+                AnimatedVisibility(
+                    visible = isChecked,
+                    enter = reflowEnter,
+                    exit = reflowExit
+                ) {
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         state.kilatFeedback[state.currentIndex]?.let { fb ->
                             Card(
@@ -629,6 +683,7 @@ private fun PracticeSummaryScreen(
         Box(
             modifier = Modifier
                 .fillMaxSize()
+                .safeDrawingPadding()
                 .padding(24.dp),
             contentAlignment = Alignment.Center
         ) {
@@ -673,7 +728,7 @@ private fun PracticeSummaryScreen(
                     }
                     if (state.saveError != null) {
                         Text(
-                            text = "Tersimpan di antrean offline: ${state.saveError}",
+                            text = "Gagal menyimpan progres ke server: ${state.saveError}",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             textAlign = TextAlign.Center

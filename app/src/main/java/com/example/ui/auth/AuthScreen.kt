@@ -258,8 +258,8 @@ fun AuthScreen(
                         )
                         FeatureRow(
                             icon = Icons.Rounded.AutoAwesome,
-                            title = "Analitik & Mode Offline",
-                            subtitle = "Simpan progres, lencana, dan soal untuk latihan kapan saja"
+                            title = "Analitik & Sinkronisasi Cloud",
+                            subtitle = "Simpan progres, lencana, dan soal secara real-time"
                         )
                     }
                 }

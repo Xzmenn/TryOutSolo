@@ -5,23 +5,53 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccountTree
 import androidx.compose.material.icons.rounded.BarChart
 import androidx.compose.material.icons.rounded.Bookmarks
 import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.UploadFile
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
@@ -30,6 +60,7 @@ import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -47,21 +78,33 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import com.example.config.AppConfig
 import com.example.data.AiService
 import com.example.data.SoloTryOutRepository
 import com.example.model.CpElement
 import com.example.model.Major
 import com.example.model.PracticeMode
 import com.example.model.UiState
+import com.example.secure.CryptoManager
+import com.example.secure.KeyLoader
+import com.example.secure.SecureLocalStore
 import com.example.ui.analytics.AnalyticsAndLeaderboardScreen
 import com.example.ui.auth.AuthScreen
 import com.example.ui.auth.signOut
@@ -74,7 +117,7 @@ import com.example.ui.pdf.PdfUploadModalSheet
 import com.example.ui.practice.PracticeScreen
 import com.example.ui.practice.TopicSelectionScreen
 import com.example.ui.theme.SoloTryOutTheme
-import com.example.util.NetworkMonitor
+import com.example.util.rememberReduceMotionEnabled
 import com.example.viewmodel.SoloTryOutViewModel
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
@@ -97,6 +140,9 @@ class MainActivity : ComponentActivity() {
         val aiService = AiService(applicationContext)
 
         setContent {
+            var masterKeyResult by remember {
+                mutableStateOf(KeyLoader.loadMasterKey(applicationContext))
+            }
             var showSplash by rememberSaveable { mutableStateOf(true) }
             var currentUser by remember { mutableStateOf<FirebaseUser?>(Firebase.auth.currentUser) }
 
@@ -110,7 +156,22 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            if (showSplash) {
+            val keyFailure = masterKeyResult.exceptionOrNull()
+            if (keyFailure != null) {
+                SoloTryOutTheme(major = Major.SMA) {
+                    MasterKeyErrorScreen(
+                        errorMessage = keyFailure.localizedMessage ?: "Master key tidak ditemukan.",
+                        targetPath = KeyLoader.resolveMasterKeyPath(applicationContext).absolutePath,
+                        onRetry = {
+                            masterKeyResult = KeyLoader.loadMasterKey(applicationContext)
+                        },
+                        onGenerateKey = {
+                            KeyLoader.initializeExternalKeyFile(KeyLoader.resolveMasterKeyPath(applicationContext))
+                            masterKeyResult = KeyLoader.loadMasterKey(applicationContext)
+                        }
+                    )
+                }
+            } else if (showSplash) {
                 SoloTryOutTheme(major = Major.SMA) {
                     SplashOverlay(onFinished = { showSplash = false })
                 }
@@ -126,6 +187,10 @@ class MainActivity : ComponentActivity() {
                     }
                 } else {
                     val uid = user.uid
+                    val masterKeyBytes = masterKeyResult.getOrThrow()
+                    val secureLocalStore = remember(masterKeyBytes) {
+                        SecureLocalStore(applicationContext, CryptoManager(masterKeyBytes))
+                    }
                     key(uid) {
                         val vm: SoloTryOutViewModel = viewModel(
                             key = uid,
@@ -139,7 +204,10 @@ class MainActivity : ComponentActivity() {
                                 }
                             }
                         )
-                        AuthenticatedSoloTryOutApp(viewModel = vm)
+                        AuthenticatedSoloTryOutApp(
+                            viewModel = vm,
+                            secureLocalStore = secureLocalStore
+                        )
                     }
                 }
             }
@@ -148,28 +216,170 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
+private fun MasterKeyErrorScreen(
+    errorMessage: String,
+    targetPath: String,
+    onRetry: () -> Unit,
+    onGenerateKey: () -> Unit
+) {
+    Surface(
+        modifier = Modifier.fillMaxSize(),
+        color = MaterialTheme.colorScheme.background
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(24.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Card(
+                modifier = Modifier.widthIn(max = 500.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = androidx.compose.foundation.BorderStroke(1.5.dp, MaterialTheme.colorScheme.error)
+            ) {
+                Column(
+                    modifier = Modifier.padding(24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(64.dp)
+                            .clip(RoundedCornerShape(50))
+                            .background(MaterialTheme.colorScheme.errorContainer),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Security,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.size(36.dp)
+                        )
+                    }
+
+                    Text(
+                        text = "Sistem Keamanan: Master Key Tidak Ditemukan",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        textAlign = TextAlign.Center,
+                        color = MaterialTheme.colorScheme.error
+                    )
+
+                    Text(
+                        text = "Sesuai standar PROMPT UPDATE v2.1, aplikasi menolak start tanpa file master key enkripsi yang sah di luar folder aplikasi.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        textAlign = TextAlign.Center,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
+                    Card(
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceVariant
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp)) {
+                            Text(
+                                text = "Path yang diperiksa:",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            Text(
+                                text = targetPath,
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = errorMessage,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error
+                            )
+                        }
+                    }
+
+                    Button(
+                        onClick = onGenerateKey,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.primary
+                        )
+                    ) {
+                        Icon(Icons.Rounded.Security, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Inisialisasi Master Key di Path Eksternal")
+                    }
+
+                    OutlinedButton(
+                        onClick = onRetry,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                    ) {
+                        Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Coba Lagi")
+                    }
+                }
+            }
+        }
+    }
+}
+
+
+@Composable
 private fun AuthenticatedSoloTryOutApp(
-    viewModel: SoloTryOutViewModel
+    viewModel: SoloTryOutViewModel,
+    secureLocalStore: SecureLocalStore
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
+    val reduceMotion = rememberReduceMotionEnabled()
 
+    // Lazy Loading Menu (PROMPT UPDATE v2.1): Hanya 1 menu default (DASBOR) yang di-load saat startup
+    var currentTab by rememberSaveable { mutableStateOf(MainTab.DASBOR) }
+    val loadedTabs = rememberSaveable { mutableSetOf(MainTab.DASBOR.name) }
+    LaunchedEffect(currentTab) {
+        loadedTabs.add(currentTab.name)
+    }
+
+    val practiceState by viewModel.practiceState.collectAsStateWithLifecycle()
+
+    // 1. Menu Default (DASBOR) streams
     val profileState by viewModel.profileState.collectAsStateWithLifecycle()
     val pdfUploadsState by viewModel.pdfUploadsState.collectAsStateWithLifecycle()
-    val questionsState by viewModel.questionsState.collectAsStateWithLifecycle()
-    val attemptsState by viewModel.attemptsState.collectAsStateWithLifecycle()
-    val leaderboardState by viewModel.leaderboardState.collectAsStateWithLifecycle()
-    val pdfFlowState by viewModel.pdfFlowState.collectAsStateWithLifecycle()
-    val practiceState by viewModel.practiceState.collectAsStateWithLifecycle()
     val adaptiveRecommendations by viewModel.adaptiveRecommendations.collectAsStateWithLifecycle()
     val examInfoState by viewModel.examInfoState.collectAsStateWithLifecycle()
     val notifications by viewModel.notifications.collectAsStateWithLifecycle()
     val actionMessage by viewModel.actionMessage.collectAsStateWithLifecycle()
 
-    val isOnline by NetworkMonitor.observeIsOnline(context).collectAsStateWithLifecycle(initialValue = true)
+    // 2. On-Demand Menu streams: Bank Soal & Practice
+    val isBankNeeded = (MainTab.BANK_SOAL.name in loadedTabs) || practiceState.isActive
+    val questionsState by (if (isBankNeeded) viewModel.questionsState else viewModel.emptyQuestionsState)
+        .collectAsStateWithLifecycle()
+
+    // 3. On-Demand Menu streams: Peta Materi & Analitik
+    val isAttemptsNeeded = (MainTab.PETA_MATERI.name in loadedTabs) ||
+        (MainTab.ANALITIK.name in loadedTabs) ||
+        practiceState.isActive
+    val attemptsState by (if (isAttemptsNeeded) viewModel.attemptsState else viewModel.emptyAttemptsState)
+        .collectAsStateWithLifecycle()
+
+    // 4. On-Demand Menu stream: Leaderboard Analitik
+    val isLeaderboardNeeded = MainTab.ANALITIK.name in loadedTabs
+    val leaderboardState by (if (isLeaderboardNeeded) viewModel.leaderboardState else viewModel.emptyLeaderboardState)
+        .collectAsStateWithLifecycle()
 
     val profile = (profileState as? UiState.Success)?.data
+    LaunchedEffect(profile) {
+        if (profile != null) {
+            secureLocalStore.saveUserSessionSnapshot(profile)
+        }
+    }
+
     val activeMajor = Major.fromRaw(profile?.major)
     val userGrade = profile?.grade?.toInt() ?: 10
     val savedQuestions = (questionsState as? UiState.Success)?.data ?: emptyList()
@@ -177,7 +387,8 @@ private fun AuthenticatedSoloTryOutApp(
     val attempts = (attemptsState as? UiState.Success)?.data ?: emptyList()
     val leaderboard = (leaderboardState as? UiState.Success)?.data ?: emptyList()
 
-    var currentTab by rememberSaveable { mutableStateOf(MainTab.DASBOR) }
+    val pdfFlowState by viewModel.pdfFlowState.collectAsStateWithLifecycle()
+
     var topicSelectionMode by rememberSaveable { mutableStateOf<PracticeMode?>(null) }
     var showPdfModal by remember { mutableStateOf(false) }
     var pdfInitialTopic by remember { mutableStateOf("") }
@@ -260,23 +471,62 @@ private fun AuthenticatedSoloTryOutApp(
                     BackHandler { currentTab = MainTab.DASBOR }
                 }
 
+                var isBottomNavVisible by rememberSaveable { mutableStateOf(true) }
+                LaunchedEffect(currentTab) {
+                    isBottomNavVisible = true
+                }
+
+                val immersiveScrollConnection = remember {
+                    var accumulatedDy = 0f
+                    object : NestedScrollConnection {
+                        override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                            if (source == NestedScrollSource.UserInput) {
+                                val dy = available.y
+                                if ((dy < 0f && accumulatedDy > 0f) || (dy > 0f && accumulatedDy < 0f)) {
+                                    accumulatedDy = 0f
+                                }
+                                accumulatedDy += dy
+                                if (accumulatedDy < -36f && isBottomNavVisible) {
+                                    isBottomNavVisible = false
+                                    accumulatedDy = 0f
+                                } else if (accumulatedDy > 24f && !isBottomNavVisible) {
+                                    isBottomNavVisible = true
+                                    accumulatedDy = 0f
+                                }
+                            }
+                            return Offset.Zero
+                        }
+                    }
+                }
+
                 BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                     val useRail = maxWidth >= 600.dp
 
                     Scaffold(
+                        modifier = Modifier.nestedScroll(immersiveScrollConnection),
                         contentWindowInsets = WindowInsets.safeDrawing,
                         snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
                         floatingActionButton = {
-                            if (currentTab != MainTab.ANALITIK) {
+                            AnimatedVisibility(
+                                visible = currentTab != MainTab.ANALITIK && (useRail || isBottomNavVisible),
+                                enter = if (reduceMotion) {
+                                    EnterTransition.None
+                                } else {
+                                    scaleIn(animationSpec = tween(AppConfig.DURATION_MICRO_INTERACTION_MS, easing = FastOutSlowInEasing)) +
+                                        fadeIn(animationSpec = tween(AppConfig.DURATION_MICRO_INTERACTION_MS))
+                                },
+                                exit = if (reduceMotion) {
+                                    ExitTransition.None
+                                } else {
+                                    scaleOut(animationSpec = tween(AppConfig.DURATION_MICRO_INTERACTION_MS, easing = FastOutSlowInEasing)) +
+                                        fadeOut(animationSpec = tween(AppConfig.DURATION_MICRO_INTERACTION_MS))
+                                }
+                            ) {
                                 ExtendedFloatingActionButton(
                                     onClick = {
-                                        if (!isOnline) {
-                                            snackbarOverrideMessage = "Mode Offline: butuh internet untuk generate soal PDF."
-                                        } else {
-                                            pdfInitialTopic = ""
-                                            viewModel.resetPdfFlow()
-                                            showPdfModal = true
-                                        }
+                                        pdfInitialTopic = ""
+                                        viewModel.resetPdfFlow()
+                                        showPdfModal = true
                                     },
                                     icon = { Icon(Icons.Rounded.UploadFile, contentDescription = null) },
                                     text = { Text("Upload PDF") },
@@ -288,17 +538,52 @@ private fun AuthenticatedSoloTryOutApp(
                         },
                         bottomBar = {
                             if (!useRail) {
-                                NavigationBar(
-                                    containerColor = MaterialTheme.colorScheme.surface
-                                ) {
-                                    MainTab.entries.forEach { tab ->
-                                        NavigationBarItem(
-                                            selected = currentTab == tab,
-                                            onClick = { currentTab = tab },
-                                            icon = { Icon(tab.icon, contentDescription = tab.label) },
-                                            label = { Text(tab.label) },
-                                            modifier = Modifier.testTag("nav_${tab.name.lowercase()}")
+                                AnimatedVisibility(
+                                    visible = isBottomNavVisible,
+                                    enter = if (reduceMotion) {
+                                        EnterTransition.None
+                                    } else {
+                                        slideInVertically(
+                                            animationSpec = tween(
+                                                durationMillis = AppConfig.DURATION_PAGE_TRANSITION_MS,
+                                                easing = CubicBezierEasing(0.4f, 0.0f, 0.2f, 1.0f)
+                                            )
+                                        ) { it } + fadeIn(
+                                            animationSpec = tween(
+                                                durationMillis = AppConfig.DURATION_PAGE_TRANSITION_MS,
+                                                easing = CubicBezierEasing(0.4f, 0.0f, 0.2f, 1.0f)
+                                            )
                                         )
+                                    },
+                                    exit = if (reduceMotion) {
+                                        ExitTransition.None
+                                    } else {
+                                        slideOutVertically(
+                                            animationSpec = tween(
+                                                durationMillis = AppConfig.DURATION_PAGE_TRANSITION_MS,
+                                                easing = CubicBezierEasing(0.4f, 0.0f, 0.2f, 1.0f)
+                                            )
+                                        ) { it } + fadeOut(
+                                            animationSpec = tween(
+                                                durationMillis = AppConfig.DURATION_PAGE_TRANSITION_MS,
+                                                easing = CubicBezierEasing(0.4f, 0.0f, 0.2f, 1.0f)
+                                            )
+                                        )
+                                    }
+                                ) {
+                                    NavigationBar(
+                                        windowInsets = WindowInsets.navigationBars,
+                                        containerColor = MaterialTheme.colorScheme.surface
+                                    ) {
+                                        MainTab.entries.forEach { tab ->
+                                            NavigationBarItem(
+                                                selected = currentTab == tab,
+                                                onClick = { currentTab = tab },
+                                                icon = { Icon(tab.icon, contentDescription = tab.label) },
+                                                label = { Text(tab.label) },
+                                                modifier = Modifier.testTag("nav_${tab.name.lowercase()}")
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -343,7 +628,6 @@ private fun AuthenticatedSoloTryOutApp(
                                         MainTab.DASBOR -> DashboardScreen(
                                             profile = profile,
                                             major = activeMajor,
-                                            isOnline = isOnline,
                                             pdfUploads = pdfUploads,
                                             attempts = attempts,
                                             notifications = notifications,
@@ -385,6 +669,7 @@ private fun AuthenticatedSoloTryOutApp(
                                                 viewModel.updateMajorAndGrade(m, g)
                                             },
                                             onSignOut = {
+                                                secureLocalStore.clearSession()
                                                 signOut(
                                                     credentialManager = credentialManager,
                                                     scope = scope
@@ -406,13 +691,9 @@ private fun AuthenticatedSoloTryOutApp(
                                                 )
                                             },
                                             onUploadPdfForTopic = { topic ->
-                                                if (!isOnline) {
-                                                    snackbarOverrideMessage = "Mode Offline: butuh internet untuk generate PDF."
-                                                } else {
-                                                    pdfInitialTopic = topic.title
-                                                    viewModel.resetPdfFlow()
-                                                    showPdfModal = true
-                                                }
+                                                pdfInitialTopic = topic.title
+                                                viewModel.resetPdfFlow()
+                                                showPdfModal = true
                                             }
                                         )
 
@@ -421,13 +702,9 @@ private fun AuthenticatedSoloTryOutApp(
                                             userName = profile?.name ?: "Pelajar",
                                             savedQuestions = savedQuestions,
                                             onUploadPdfClick = {
-                                                if (!isOnline) {
-                                                    snackbarOverrideMessage = "Mode Offline: butuh internet untuk generate PDF."
-                                                } else {
-                                                    pdfInitialTopic = ""
-                                                    viewModel.resetPdfFlow()
-                                                    showPdfModal = true
-                                                }
+                                                pdfInitialTopic = ""
+                                                viewModel.resetPdfFlow()
+                                                showPdfModal = true
                                             },
                                             onPracticeQuestions = { title, list ->
                                                 val src = if (list.all { it.sourceType == "PDF" }) "PDF" else "BAWAAN"
@@ -452,6 +729,82 @@ private fun AuthenticatedSoloTryOutApp(
                                             onShowMessage = { msg -> snackbarOverrideMessage = msg }
                                         )
                                     }
+                                }
+                            }
+                        }
+                    }
+
+                    if (!useRail) {
+                        AnimatedVisibility(
+                            visible = !isBottomNavVisible,
+                            enter = if (reduceMotion) {
+                                EnterTransition.None
+                            } else {
+                                slideInVertically(
+                                    animationSpec = tween(
+                                        durationMillis = AppConfig.DURATION_PAGE_TRANSITION_MS,
+                                        easing = CubicBezierEasing(0.4f, 0.0f, 0.2f, 1.0f)
+                                    )
+                                ) { it } + fadeIn(
+                                    animationSpec = tween(
+                                        durationMillis = AppConfig.DURATION_PAGE_TRANSITION_MS,
+                                        easing = CubicBezierEasing(0.4f, 0.0f, 0.2f, 1.0f)
+                                    )
+                                )
+                            },
+                            exit = if (reduceMotion) {
+                                ExitTransition.None
+                            } else {
+                                slideOutVertically(
+                                    animationSpec = tween(
+                                        durationMillis = AppConfig.DURATION_PAGE_TRANSITION_MS,
+                                        easing = CubicBezierEasing(0.4f, 0.0f, 0.2f, 1.0f)
+                                    )
+                                ) { it } + fadeOut(
+                                    animationSpec = tween(
+                                        durationMillis = AppConfig.DURATION_PAGE_TRANSITION_MS,
+                                        easing = CubicBezierEasing(0.4f, 0.0f, 0.2f, 1.0f)
+                                    )
+                                )
+                            },
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .navigationBarsPadding()
+                                .padding(bottom = 8.dp)
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                tonalElevation = 4.dp,
+                                shadowElevation = 4.dp,
+                                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .pointerInput(Unit) {
+                                        detectVerticalDragGestures { _, dragAmount ->
+                                            if (dragAmount < -10f) {
+                                                isBottomNavVisible = true
+                                            }
+                                        }
+                                    }
+                                    .clickable { isBottomNavVisible = true }
+                                    .testTag("show_bottom_nav_handle")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.KeyboardArrowUp,
+                                        contentDescription = "Tampilkan menu navigasi",
+                                        modifier = Modifier.size(18.dp),
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
+                                    Text(
+                                        text = "Menu",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
                                 }
                             }
                         }

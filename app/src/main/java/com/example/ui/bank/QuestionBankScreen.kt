@@ -117,7 +117,7 @@ fun QuestionBankScreen(
                     style = MaterialTheme.typography.headlineMedium
                 )
                 Text(
-                    text = "Koleksi soal hasil generate PDF, soal favorit, dan soal kontekstual ${major.shortLabel}. Tersedia offline.",
+                    text = "Koleksi soal hasil generate PDF, soal favorit, dan soal kontekstual ${major.shortLabel} tersinkronisasi cloud.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

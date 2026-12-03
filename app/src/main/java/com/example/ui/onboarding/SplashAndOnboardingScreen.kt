@@ -1,8 +1,11 @@
 package com.example.ui.onboarding
 
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -53,7 +56,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -61,9 +64,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.config.AppConfig
 import com.example.model.Major
 import com.example.ui.theme.majorAccentColor
 import com.example.ui.theme.majorAccentContainerColor
+import com.example.util.rememberReduceMotionEnabled
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -71,19 +76,33 @@ import kotlinx.coroutines.launch
 fun SplashOverlay(
     onFinished: () -> Unit
 ) {
-    var triggerAnim by remember { mutableStateOf(false) }
+    val reduceMotion = rememberReduceMotionEnabled()
+    var triggerAnim by remember { mutableStateOf(reduceMotion) }
     val scale by animateFloatAsState(
-        targetValue = if (triggerAnim) 1f else 0.72f,
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioMediumBouncy,
-            stiffness = Spring.StiffnessLow
-        ),
+        targetValue = if (triggerAnim) 1f else 0.82f,
+        animationSpec = if (reduceMotion) {
+            snap()
+        } else {
+            spring(
+                dampingRatio = 0.68f,
+                stiffness = Spring.StiffnessMediumLow
+            )
+        },
         label = "splash_logo_scale"
+    )
+    val logoAlpha by animateFloatAsState(
+        targetValue = if (triggerAnim) 1f else 0.6f,
+        animationSpec = if (reduceMotion) {
+            snap()
+        } else {
+            tween(durationMillis = AppConfig.DURATION_MICRO_INTERACTION_MS, easing = FastOutSlowInEasing)
+        },
+        label = "splash_logo_alpha"
     )
 
     LaunchedEffect(Unit) {
         triggerAnim = true
-        delay(1150L)
+        delay(if (reduceMotion) 450L else 950L)
         onFinished()
     }
 
@@ -107,7 +126,11 @@ fun SplashOverlay(
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
                         .size(96.dp)
-                        .scale(scale)
+                        .graphicsLayer {
+                            scaleX = scale
+                            scaleY = scale
+                            alpha = logoAlpha
+                        }
                         .clip(CircleShape)
                 )
                 Text(
@@ -157,7 +180,7 @@ fun OnboardingAndSetupScreen(
                 imageRes = R.drawable.img_onboarding_analytics_1796218929042,
                 badge = "Analitik & Adaptif",
                 title = "Pantau Penguasaan & Papan Sketsa",
-                description = "Hitung langsung di papan sketsa digital, buka petunjuk bertingkat saat buntu, dan lacak progresmu lewat grafik radar & mode offline."
+                description = "Hitung langsung di papan sketsa digital, buka petunjuk bertingkat saat buntu, dan lacak progresmu lewat grafik radar."
             )
         )
     }
