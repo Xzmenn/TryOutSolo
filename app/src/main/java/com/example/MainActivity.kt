@@ -75,7 +75,6 @@ import com.example.ui.practice.PracticeScreen
 import com.example.ui.practice.TopicSelectionScreen
 import com.example.ui.theme.SoloTryOutTheme
 import com.example.util.NetworkMonitor
-import com.example.util.configureAppCheck
 import com.example.viewmodel.SoloTryOutViewModel
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
@@ -94,11 +93,8 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
 
-        // CRITICAL: Configure App Check BEFORE Firebase AI / ViewModels are created
-        configureAppCheck(this, intent)
-
         val repository = SoloTryOutRepository(applicationContext)
-        val aiService = AiService()
+        val aiService = AiService(applicationContext)
 
         setContent {
             var showSplash by rememberSaveable { mutableStateOf(true) }

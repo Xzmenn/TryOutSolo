@@ -418,7 +418,7 @@ fun PdfUploadModalSheet(
                         modifier = Modifier.fillMaxWidth()
                     )
                     Text(
-                        text = "Estimasi 10–60 detik menggunakan Gemini High Thinking untuk akurasi numerasi.",
+                        text = "Estimasi 10–45 detik menggunakan DeepSeek AI untuk akurasi numerasi.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onPrimaryContainer
                     )
@@ -711,6 +711,7 @@ private fun EditQuestionDialog(
     var key by remember { mutableStateOf(question.correctAnswer) }
     var exp1 by remember { mutableStateOf(question.explanations.getOrElse(0) { "" }) }
     var exp2 by remember { mutableStateOf(question.explanations.getOrElse(1) { "" }) }
+    var editError by remember { mutableStateOf<String?>(null) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -720,9 +721,19 @@ private fun EditQuestionDialog(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                if (editError != null) {
+                    Text(
+                        text = editError!!,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
                 OutlinedTextField(
                     value = qText,
-                    onValueChange = { qText = it },
+                    onValueChange = {
+                        qText = it
+                        editError = null
+                    },
                     label = { Text("Teks Pertanyaan") },
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -757,11 +768,21 @@ private fun EditQuestionDialog(
         confirmButton = {
             Button(
                 onClick = {
+                    val trimmedQuestion = qText.trim()
+                    if (trimmedQuestion.length < 5) {
+                        editError = "Teks pertanyaan minimal 5 karakter."
+                        return@Button
+                    }
+                    val opts = listOf(optA.trim(), optB.trim(), optC.trim(), optD.trim())
+                    if (opts.any { it.isBlank() }) {
+                        editError = "Keempat opsi jawaban wajib diisi."
+                        return@Button
+                    }
                     val exps = listOf(exp1.trim(), exp2.trim()).filter { it.isNotBlank() }
                     onConfirm(
                         question.copy(
-                            questionText = qText.trim(),
-                            options = listOf(optA.trim(), optB.trim(), optC.trim(), optD.trim()),
+                            questionText = trimmedQuestion,
+                            options = opts,
                             correctAnswer = key,
                             explanations = exps.ifEmpty { question.explanations }
                         )

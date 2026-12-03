@@ -148,7 +148,8 @@ fun QuestionBankScreen(
                         } else {
                             val res = PdfExporter.exportQuestionBankToPdf(context, displayedQuestions, userName)
                             if (res.isSuccess) {
-                                context.startActivity(res.getOrThrow())
+                                runCatching { context.startActivity(res.getOrThrow()) }
+                                    .onFailure { onShowMessage("Tidak ada aplikasi pembuka/berbagi PDF di perangkat.") }
                             } else {
                                 onShowMessage(res.exceptionOrNull()?.localizedMessage ?: "Gagal mengekspor PDF.")
                             }

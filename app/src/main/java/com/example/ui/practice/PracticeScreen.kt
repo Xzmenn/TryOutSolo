@@ -55,6 +55,7 @@ import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
@@ -116,7 +117,7 @@ fun PracticeScreen(
 
     val question = state.questions.getOrNull(state.currentIndex)
     if (question == null) {
-        onClose()
+        LaunchedEffect(Unit) { onClose() }
         return
     }
 
@@ -170,7 +171,7 @@ fun PracticeScreen(
                             tint = if (isUrgent) ErrorRed else MaterialTheme.colorScheme.primary
                         )
                         Text(
-                            text = String.format("%02d:%02d", mm, ss),
+                            text = String.format(java.util.Locale.US, "%02d:%02d", mm, ss),
                             style = MaterialTheme.typography.labelMedium.copy(fontFamily = JetBrainsMonoFamily),
                             color = if (isUrgent) ErrorRed else MaterialTheme.colorScheme.primary
                         )
@@ -245,13 +246,17 @@ fun PracticeScreen(
                     } else {
                         Button(
                             onClick = onFinishSession,
+                            enabled = !state.isSubmittingFinish,
                             shape = RoundedCornerShape(50),
                             modifier = Modifier
                                 .weight(1f)
                                 .height(50.dp)
                                 .testTag("finish_practice_button")
                         ) {
-                            Text("Selesaikan Sesi", style = MaterialTheme.typography.titleSmall)
+                            Text(
+                                text = if (state.isSubmittingFinish) "Menyimpan..." else "Selesaikan Sesi",
+                                style = MaterialTheme.typography.titleSmall
+                            )
                         }
                     }
                 }

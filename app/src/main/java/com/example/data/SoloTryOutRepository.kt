@@ -71,6 +71,23 @@ class SoloTryOutRepository(
         auth.currentUser?.uid
             ?: throw IllegalStateException("Pengguna harus masuk dengan Google terlebih dahulu.")
 
+    private fun validateDocId(id: String, label: String): String {
+        val trimmed = id.trim()
+        if (trimmed.isEmpty() || trimmed.length > 128 || !Regex("^[a-zA-Z0-9_\\-]+$").matches(trimmed)) {
+            throw IllegalArgumentException("ID $label tidak valid.")
+        }
+        return trimmed
+    }
+
+    private fun safeQuestionText(raw: String): String {
+        val cleaned = raw.trim().take(2500)
+        return when {
+            cleaned.isEmpty() -> "Pertanyaan numerasi"
+            cleaned.length < 5 -> cleaned.padEnd(5, '.')
+            else -> cleaned
+        }
+    }
+
     fun observeUserProfile(userId: String): Flow<UserProfile?> = flow {
         val path = "users/$userId"
         emitAll(
@@ -266,8 +283,8 @@ class SoloTryOutRepository(
             val docRef = db.collection("users").document(uid)
             val snap = docRef.get().await()
             val currentName = (displayName?.takeIf { it.isNotBlank() }
-                ?: snap.getString("name")
-                ?: "Pelajar SoloTryOut").take(120)
+                ?: snap.getString("name")?.takeIf { it.isNotBlank() }
+                ?: "Pelajar SoloTryOut").trim().take(120).ifBlank { "Pelajar SoloTryOut" }
             val safeGrade = grade.coerceIn(10, 12).toLong()
 
             docRef.update(
@@ -280,8 +297,8 @@ class SoloTryOutRepository(
                 )
             ).await()
 
-            val pts = snap.getLong("points") ?: 0L
-            val streak = snap.getLong("streakDays") ?: 0L
+            val pts = (snap.getLong("points") ?: 0L).coerceAtLeast(0L)
+            val streak = (snap.getLong("streakDays") ?: 0L).coerceAtLeast(0L)
             val badges = (snap.get("badges") as? List<*>)?.size?.toLong() ?: 0L
             syncLeaderboard(uid, currentName, major, pts, streak, badges, 0L)
 
@@ -303,14 +320,22 @@ class SoloTryOutRepository(
         var path = "users/pdf_uploads"
         return try {
             val uid = requireUserId()
+            val userSnap = db.collection("users").document(uid).get().await()
+            val today = todayKey()
+            val uploadDate = userSnap.getString("dailyUploadDate") ?: ""
+            val usedToday = if (uploadDate == today) (userSnap.getLong("dailyPdfUploads") ?: 0L) else 0L
+            if (usedToday >= 5L) {
+                return Result.failure(IllegalStateException("Kuota harian 5 PDF tercapai. Coba lagi besok."))
+            }
+
             val ref = db.collection("users").document(uid).collection("pdf_uploads").document()
             path = ref.path
             val payload = mapOf(
                 "userId" to uid,
-                "filename" to filename.take(255).ifBlank { "Materi.pdf" },
+                "filename" to filename.trim().take(255).ifBlank { "Materi.pdf" },
                 "pageCount" to pageCount.coerceIn(1, 100).toLong(),
                 "major" to major.name,
-                "topic" to topic.take(120),
+                "topic" to topic.trim().take(120),
                 "status" to "processing",
                 "questionsGenerated" to 0L,
                 "createdAt" to FieldValue.serverTimestamp(),
@@ -334,7 +359,8 @@ class SoloTryOutRepository(
         var path = "users/pdf_uploads/$uploadId"
         return try {
             val uid = requireUserId()
-            val ref = db.collection("users").document(uid).collection("pdf_uploads").document(uploadId)
+            val safeUploadId = validateDocId(uploadId, "upload")
+            val ref = db.collection("users").document(uid).collection("pdf_uploads").document(safeUploadId)
             path = ref.path
             val safeStatus = if (status in listOf("processing", "review_ready", "completed", "failed")) status else "failed"
             ref.update(
@@ -361,29 +387,31 @@ class SoloTryOutRepository(
         var path = "users/questions"
         return try {
             val uid = requireUserId()
+            val safeQuestions = questions.take(50)
             val col = db.collection("users").document(uid).collection("questions")
             path = col.path
             val savedIds = mutableListOf<String>()
             val batch = db.batch()
+            val safeUploadId = uploadId.trim().take(128)
 
-            questions.forEach { q ->
+            safeQuestions.forEach { q ->
                 val docRef = col.document()
                 savedIds.add(docRef.id)
-                val normalizedOptions = (q.options + listOf("", "", "", "")).take(4).map { it.ifBlank { "-" } }
-                val normalizedExp = q.explanations.filter { it.isNotBlank() }.take(5)
+                val normalizedOptions = (q.options + listOf("", "", "", "")).take(4).map { it.trim().ifBlank { "-" } }
+                val normalizedExp = q.explanations.map { it.trim() }.filter { it.isNotBlank() }.take(5)
                     .ifEmpty { listOf("Lihat langkah perhitungan pada materi sumber.") }
                 val payload = mapOf(
                     "userId" to uid,
-                    "pdfUploadId" to uploadId.take(128),
-                    "questionText" to q.questionText.take(2500).ifBlank { "Pertanyaan numerasi" },
+                    "pdfUploadId" to safeUploadId,
+                    "questionText" to safeQuestionText(q.questionText),
                     "options" to normalizedOptions,
                     "correctAnswer" to q.correctAnswer.uppercase().take(1).let { if (it in listOf("A", "B", "C", "D")) it else "A" },
                     "explanations" to normalizedExp,
-                    "hints" to q.hints.filter { it.isNotBlank() }.take(5),
-                    "sourcePdfName" to q.sourcePdfName.take(255),
+                    "hints" to q.hints.map { it.trim() }.filter { it.isNotBlank() }.take(5),
+                    "sourcePdfName" to q.sourcePdfName.trim().take(255),
                     "sourcePage" to q.sourcePage.coerceIn(0L, 100L),
-                    "topic" to q.topic.take(120).ifBlank { "Numerasi PDF" },
-                    "cpElement" to q.cpElement.take(80).ifBlank { CpElement.BILANGAN.label },
+                    "topic" to q.topic.trim().take(120).ifBlank { "Numerasi PDF" },
+                    "cpElement" to q.cpElement.trim().take(80).ifBlank { CpElement.BILANGAN.label },
                     "major" to Major.fromRaw(q.major).name,
                     "grade" to q.grade.coerceIn(10L, 12L),
                     "difficulty" to DifficultyLevel.fromLabel(q.difficulty).label,
@@ -396,28 +424,35 @@ class SoloTryOutRepository(
                 batch.set(docRef, payload)
             }
 
-            if (uploadId.isNotBlank()) {
-                val uploadRef = db.collection("users").document(uid).collection("pdf_uploads").document(uploadId)
+            if (safeUploadId.isNotBlank() && Regex("^[a-zA-Z0-9_\\-]+$").matches(safeUploadId)) {
+                val uploadRef = db.collection("users").document(uid).collection("pdf_uploads").document(safeUploadId)
                 batch.update(
                     uploadRef,
                     mapOf(
                         "status" to "completed",
-                        "questionsGenerated" to questions.size.coerceIn(0, 50).toLong(),
+                        "questionsGenerated" to safeQuestions.size.coerceIn(0, 50).toLong(),
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 )
             }
 
-            // Update daily quota & Pembuat Soal badge
+            // Read latest user profile from Firestore/cache to prevent overwriting points/badges if local state is stale
             val userRef = db.collection("users").document(uid)
+            val userSnap = userRef.get().await()
             val today = todayKey()
-            val existingDaily = if (profile?.dailyUploadDate == today) (profile.dailyPdfUploads + 1L) else 1L
-            val newPdfCount = (profile?.pdfQuestionsCreatedCount ?: 0L) + questions.size.toLong()
-            val updatedBadges = (profile?.badges ?: emptyList()).toMutableSet()
+            val currentUploadDate = userSnap.getString("dailyUploadDate") ?: profile?.dailyUploadDate ?: ""
+            val currentDailyUploads = userSnap.getLong("dailyPdfUploads") ?: profile?.dailyPdfUploads ?: 0L
+            val existingDaily = if (currentUploadDate == today) (currentDailyUploads + 1L) else 1L
+            val currentPdfCreated = userSnap.getLong("pdfQuestionsCreatedCount") ?: profile?.pdfQuestionsCreatedCount ?: 0L
+            val newPdfCount = (currentPdfCreated + safeQuestions.size.toLong()).coerceAtMost(100000L)
+            val serverBadges = (userSnap.get("badges") as? List<*>)?.filterIsInstance<String>()
+                ?: profile?.badges ?: emptyList()
+            val updatedBadges = serverBadges.toMutableSet()
             if (newPdfCount >= 10L) {
                 updatedBadges.add("pembuat_soal")
             }
-            val newPoints = (profile?.points ?: 0L) + (questions.size * 10L)
+            val currentPoints = userSnap.getLong("points") ?: profile?.points ?: 0L
+            val newPoints = (currentPoints + (safeQuestions.size * 10L)).coerceAtMost(10000000L)
             batch.update(
                 userRef,
                 mapOf(
@@ -432,17 +467,18 @@ class SoloTryOutRepository(
 
             batch.commit().await()
 
-            if (profile != null) {
-                syncLeaderboard(
-                    uid = uid,
-                    displayName = profile.name.ifBlank { "Pelajar SoloTryOut" },
-                    major = Major.fromRaw(profile.major),
-                    points = newPoints,
-                    streakDays = profile.streakDays,
-                    badgeCount = updatedBadges.size.toLong(),
-                    questionsSolved = 0L
-                )
-            }
+            val displayName = (userSnap.getString("name") ?: profile?.name ?: "").trim().ifBlank { "Pelajar SoloTryOut" }
+            val activeMajor = Major.fromRaw(userSnap.getString("major") ?: profile?.major)
+            val currentStreak = userSnap.getLong("streakDays") ?: profile?.streakDays ?: 0L
+            syncLeaderboard(
+                uid = uid,
+                displayName = displayName,
+                major = activeMajor,
+                points = newPoints,
+                streakDays = currentStreak,
+                badgeCount = updatedBadges.size.toLong(),
+                questionsSolved = 0L
+            )
 
             Result.success(savedIds)
         } catch (e: CancellationException) {
@@ -458,7 +494,12 @@ class SoloTryOutRepository(
         return try {
             val uid = requireUserId()
             val col = db.collection("users").document(uid).collection("questions")
-            val docId = question.id.ifBlank { col.document().id }
+            val candidateId = question.id.trim()
+            val docId = if (candidateId.isNotEmpty() && candidateId.length <= 128 && Regex("^[a-zA-Z0-9_\\-]+$").matches(candidateId)) {
+                candidateId
+            } else {
+                col.document().id
+            }
             val ref = col.document(docId)
             path = ref.path
             val snap = ref.get().await()
@@ -474,15 +515,15 @@ class SoloTryOutRepository(
                 val payload = mapOf(
                     "userId" to uid,
                     "pdfUploadId" to "",
-                    "questionText" to question.questionText.take(2500),
-                    "options" to (question.options + listOf("", "", "", "")).take(4),
-                    "correctAnswer" to question.correctAnswer,
-                    "explanations" to question.explanations.take(5).ifEmpty { listOf("Pembahasan tersedia di modul.") },
-                    "hints" to question.hints.take(5),
+                    "questionText" to safeQuestionText(question.questionText),
+                    "options" to (question.options + listOf("", "", "", "")).take(4).map { it.trim().ifBlank { "-" } },
+                    "correctAnswer" to question.correctAnswer.uppercase().take(1).let { if (it in listOf("A", "B", "C", "D")) it else "A" },
+                    "explanations" to question.explanations.map { it.trim() }.filter { it.isNotBlank() }.take(5).ifEmpty { listOf("Pembahasan tersedia di modul.") },
+                    "hints" to question.hints.map { it.trim() }.filter { it.isNotBlank() }.take(5),
                     "sourcePdfName" to "",
                     "sourcePage" to 0L,
-                    "topic" to question.topic.take(120).ifBlank { "Numerasi" },
-                    "cpElement" to question.cpElement.take(80).ifBlank { CpElement.BILANGAN.label },
+                    "topic" to question.topic.trim().take(120).ifBlank { "Numerasi" },
+                    "cpElement" to question.cpElement.trim().take(80).ifBlank { CpElement.BILANGAN.label },
                     "major" to Major.fromRaw(question.major).name,
                     "grade" to question.grade.coerceIn(10L, 12L),
                     "difficulty" to DifficultyLevel.fromLabel(question.difficulty).label,
@@ -507,7 +548,8 @@ class SoloTryOutRepository(
         var path = "users/questions/$questionId"
         return try {
             val uid = requireUserId()
-            val ref = db.collection("users").document(uid).collection("questions").document(questionId)
+            val safeId = validateDocId(questionId, "soal")
+            val ref = db.collection("users").document(uid).collection("questions").document(safeId)
             path = ref.path
             ref.update(
                 mapOf(
@@ -528,7 +570,8 @@ class SoloTryOutRepository(
         var path = "users/questions/$questionId"
         return try {
             val uid = requireUserId()
-            val ref = db.collection("users").document(uid).collection("questions").document(questionId)
+            val safeId = validateDocId(questionId, "soal")
+            val ref = db.collection("users").document(uid).collection("questions").document(safeId)
             path = ref.path
             ref.delete().await()
             Result.success(Unit)
@@ -556,7 +599,7 @@ class SoloTryOutRepository(
             val uid = requireUserId()
             val safeTotal = totalQuestions.coerceIn(1, 100)
             val safeCorrect = correctCount.coerceIn(0, safeTotal)
-            val earnedPoints = (safeCorrect * 20L) + if (safeCorrect == safeTotal) 25L else 10L
+            val earnedPoints = ((safeCorrect * 20L) + if (safeCorrect == safeTotal) 25L else 10L).coerceIn(0L, 10000L)
             val attemptRef = db.collection("users").document(uid).collection("attempts").document()
             path = attemptRef.path
 
@@ -564,26 +607,33 @@ class SoloTryOutRepository(
                 "userId" to uid,
                 "mode" to mode.name,
                 "major" to major.name,
-                "topic" to topic.take(120).ifBlank { "Latihan Campuran" },
-                "cpElement" to cpElement.take(80).ifBlank { CpElement.BILANGAN.label },
+                "topic" to topic.trim().take(120).ifBlank { "Latihan Campuran" },
+                "cpElement" to cpElement.trim().take(80).ifBlank { CpElement.BILANGAN.label },
                 "sourceType" to if (sourceType in listOf("PDF", "BAWAAN", "CAMPURAN")) sourceType else "BAWAAN",
                 "totalQuestions" to safeTotal.toLong(),
                 "correctCount" to safeCorrect.toLong(),
-                "durationSeconds" to durationSeconds.coerceAtLeast(0).toLong(),
+                "durationSeconds" to durationSeconds.coerceIn(0, 86400).toLong(),
                 "earnedPoints" to earnedPoints,
                 "createdAt" to FieldValue.serverTimestamp()
             )
 
+            // Read latest user profile from Firestore/cache to prevent wiping existing points/badges
+            val userRef = db.collection("users").document(uid)
+            val userSnap = userRef.get().await()
+
             val today = todayKey()
             val yesterday = yesterdayKey()
-            val currentStreak = profile?.streakDays ?: 0L
-            val newStreak = when (profile?.lastPracticeDate) {
+            val currentStreak = userSnap.getLong("streakDays") ?: profile?.streakDays ?: 0L
+            val lastDate = userSnap.getString("lastPracticeDate") ?: profile?.lastPracticeDate
+            val newStreak = when (lastDate) {
                 today -> currentStreak.coerceAtLeast(1L)
-                yesterday -> currentStreak + 1L
+                yesterday -> (currentStreak + 1L).coerceAtMost(10000L)
                 else -> 1L
             }
 
-            val updatedBadges = (profile?.badges ?: emptyList()).toMutableSet()
+            val serverBadges = (userSnap.get("badges") as? List<*>)?.filterIsInstance<String>()
+                ?: profile?.badges ?: emptyList()
+            val updatedBadges = serverBadges.toMutableSet()
             val accuracyPct = (safeCorrect * 100) / safeTotal
             if (accuracyPct >= 70) {
                 when (major) {
@@ -598,11 +648,12 @@ class SoloTryOutRepository(
                 updatedBadges.add("streak_7")
             }
 
-            val newPoints = (profile?.points ?: 0L) + earnedPoints
+            val currentPoints = userSnap.getLong("points") ?: profile?.points ?: 0L
+            val newPoints = (currentPoints + earnedPoints).coerceAtMost(10000000L)
             val batch = db.batch()
             batch.set(attemptRef, attemptPayload)
             batch.update(
-                db.collection("users").document(uid),
+                userRef,
                 mapOf(
                     "points" to newPoints,
                     "streakDays" to newStreak,
@@ -613,9 +664,10 @@ class SoloTryOutRepository(
             )
             batch.commit().await()
 
+            val displayName = (userSnap.getString("name") ?: profile?.name ?: "").trim().ifBlank { "Pelajar SoloTryOut" }
             syncLeaderboard(
                 uid = uid,
-                displayName = profile?.name?.ifBlank { "Pelajar SoloTryOut" } ?: "Pelajar SoloTryOut",
+                displayName = displayName,
                 major = major,
                 points = newPoints,
                 streakDays = newStreak,

@@ -72,6 +72,7 @@ data class PracticeSessionState(
     val elapsedSeconds: Int = 0,
     val remainingSeconds: Int? = null,
     val isFinished: Boolean = false,
+    val isSubmittingFinish: Boolean = false,
     val earnedPoints: Long = 0L,
     val saveError: String? = null
 )
@@ -174,6 +175,7 @@ class SoloTryOutViewModel(
 
     fun generateQuestionsFromSelectedPdf(config: PdfGenerationConfig, profile: UserProfile?) {
         val pdf = _pdfFlowState.value.selectedPdf ?: return
+        if (_pdfFlowState.value.step != PdfPipelineStep.IDLE) return
         viewModelScope.launch {
             _pdfFlowState.update {
                 it.copy(
@@ -453,8 +455,9 @@ class SoloTryOutViewModel(
             it.copy(hintLevelShown = it.hintLevelShown + (index to nextLevel))
         }
 
-        // If built-in hints don't cover this level, fetch fast AI hint via gemini-3.1-flash-lite
+        // If built-in hints don't cover this level, fetch fast AI hint via DeepSeek
         if (question.hints.size < nextLevel) {
+            if (state.loadingHintIndex == index) return
             viewModelScope.launch {
                 _practiceState.update { it.copy(loadingHintIndex = index) }
                 val res = aiService.generateFastHint(question, nextLevel)
@@ -475,9 +478,10 @@ class SoloTryOutViewModel(
     }
 
     fun finishPracticeSession(profile: UserProfile?) {
-        timerJob?.cancel()
         val state = _practiceState.value
-        if (!state.isActive || state.isFinished) return
+        if (!state.isActive || state.isFinished || state.isSubmittingFinish) return
+        timerJob?.cancel()
+        _practiceState.update { it.copy(isSubmittingFinish = true) }
 
         val correctCount = state.questions.indices.count { idx ->
             state.selectedAnswers[idx].equals(state.questions[idx].correctAnswer, ignoreCase = true)
@@ -499,6 +503,7 @@ class SoloTryOutViewModel(
             _practiceState.update {
                 it.copy(
                     isFinished = true,
+                    isSubmittingFinish = false,
                     checkedIndices = it.questions.indices.toSet(),
                     earnedPoints = res.getOrDefault(0L),
                     saveError = res.exceptionOrNull()?.localizedMessage
@@ -512,8 +517,9 @@ class SoloTryOutViewModel(
         _practiceState.value = PracticeSessionState()
     }
 
-    // --- ADAPTIVE AI RECOMMENDATIONS (gemini-4-carbon ThinkingLevel.HIGH) ---
+    // --- ADAPTIVE AI RECOMMENDATIONS (DeepSeek) ---
     fun loadAdaptiveRecommendations(profile: UserProfile?, attempts: List<PracticeAttempt>) {
+        if (_adaptiveRecommendations.value is UiState.Loading) return
         val major = Major.fromRaw(profile?.major)
         val grade = profile?.grade?.toInt() ?: 10
         val weakTopics = attempts
@@ -547,8 +553,9 @@ class SoloTryOutViewModel(
         }
     }
 
-    // --- GOOGLE SEARCH GROUNDING (gemini-4-hydrogen + Tool.googleSearch) ---
+    // --- EXAM & CURRICULUM INFO (DeepSeek) ---
     fun fetchGroundedExamInfo(major: Major, query: String) {
+        if (_examInfoState.value is UiState.Loading) return
         viewModelScope.launch {
             _examInfoState.value = UiState.Loading
             val res = aiService.fetchExamAndCurriculumInfo(major, query)

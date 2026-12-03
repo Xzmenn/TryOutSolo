@@ -64,7 +64,7 @@ fun TopicSelectionScreen(
     val topics = remember(major, activeGrade) {
         CurriculumCatalog.topicsFor(major, gradeFilter = activeGrade)
     }
-    var highlightedId by remember(topics) { mutableStateOf(topics.lastOrNull()?.id ?: "") }
+    var highlightedId by remember(topics) { mutableStateOf(topics.firstOrNull()?.id ?: "") }
     val phaseName = if (activeGrade <= 10) "Fase E" else "Fase F"
 
     Scaffold(

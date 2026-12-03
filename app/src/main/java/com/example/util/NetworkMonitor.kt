@@ -43,7 +43,8 @@ object NetworkMonitor {
             .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
             .build()
 
-        cm.registerNetworkCallback(request, callback)
-        awaitClose { cm.unregisterNetworkCallback(callback) }
+        runCatching { cm.registerNetworkCallback(request, callback) }
+            .onFailure { trySend(checkCurrent()) }
+        awaitClose { runCatching { cm.unregisterNetworkCallback(callback) } }
     }.distinctUntilChanged()
 }

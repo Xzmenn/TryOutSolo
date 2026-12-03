@@ -383,7 +383,7 @@ fun DashboardScreen(
             }
         }
 
-        // 6. Adaptive AI Recommendations (v2 Roadmap - gemini-4-carbon ThinkingLevel.HIGH)
+        // 6. Adaptive AI Recommendations (DeepSeek AI)
         item {
             Card(
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -537,7 +537,7 @@ fun DashboardScreen(
             }
         }
 
-        // 8. Info TKA / SNBT & Kurikulum Kemendikdasmen (Search Grounded gemini-4-hydrogen)
+        // 8. Info TKA / SNBT & Kurikulum Kemendikdasmen (DeepSeek AI + rujukan resmi)
         item {
             Card(
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -609,7 +609,7 @@ fun DashboardScreen(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                                Text("Mencari sumber resmi Kemendikdasmen & SNPMB...", style = MaterialTheme.typography.bodySmall)
+                                Text("Menyiapkan ringkasan materi & rujukan Kemendikdasmen...", style = MaterialTheme.typography.bodySmall)
                             }
                         }
                         is UiState.Error -> {
@@ -626,7 +626,10 @@ fun DashboardScreen(
                                     info.sources.forEach { src ->
                                         OutlinedButton(
                                             onClick = {
-                                                runCatching { uriHandler.openUri(src.uri) }
+                                                val parsed = android.net.Uri.parse(src.uri)
+                                                if (parsed.scheme.equals("https", ignoreCase = true)) {
+                                                    runCatching { uriHandler.openUri(src.uri) }
+                                                }
                                             },
                                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                                             modifier = Modifier.height(32.dp)

@@ -167,7 +167,8 @@ private fun AnalyticsTabContent(
                                 masteryByElement = masteryByElement
                             )
                             if (res.isSuccess) {
-                                context.startActivity(res.getOrThrow())
+                                runCatching { context.startActivity(res.getOrThrow()) }
+                                    .onFailure { onShowMessage("Tidak ada aplikasi pembuka/berbagi PDF di perangkat.") }
                             } else {
                                 onShowMessage(res.exceptionOrNull()?.localizedMessage ?: "Gagal membuat laporan PDF.")
                             }
