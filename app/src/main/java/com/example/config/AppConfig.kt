@@ -24,8 +24,10 @@ object AppConfig {
 
     // Batasan Operasional
     const val DAILY_PDF_FREE_QUOTA: Int = 5
-    const val MAX_PDF_PAGES: Int = 100
-    const val MAX_PDF_SIZE_BYTES: Long = 20 * 1024 * 1024L // 20 MB
+    const val MAX_PDF_PAGES: Int = 1000
+    const val MAX_PDF_SIZE_BYTES: Long = 50L * 1024L * 1024L // 50 MB
+    const val MAX_PDF_HISTORY_STORED: Int = 10
+    const val MAX_PDF_HISTORY_PREVIEW: Int = 5
     const val MAX_QUESTIONS_PER_BATCH: Int = 50
 
     // Konfigurasi Animasi UI Standar (PROMPT UPDATE v2.1)

@@ -1,9 +1,22 @@
 package com.example.ui.dashboard
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,9 +25,12 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -27,7 +43,9 @@ import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.CenterFocusStrong
+import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -37,6 +55,7 @@ import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -52,20 +71,29 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.config.AppConfig
 import com.example.data.CurriculumCatalog
 import com.example.model.GroundedExamInfo
 import com.example.model.Major
@@ -79,6 +107,10 @@ import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.SuccessGreen
 import com.example.ui.theme.majorAccentColor
 import com.example.ui.theme.majorAccentContainerColor
+import com.example.util.rememberReduceMotionEnabled
+import com.example.viewmodel.SoloTryOutViewModel
+import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -90,18 +122,37 @@ fun DashboardScreen(
     notifications: List<String>,
     adaptiveRecommendations: UiState<List<QuestionItem>>?,
     examInfoState: UiState<GroundedExamInfo>?,
+    loadingQuizUploadId: String? = null,
     onOpenUploadPdf: () -> Unit,
     onStartPracticeMode: (PracticeMode, String?) -> Unit,
     onPracticeCustomQuestions: (String, List<QuestionItem>) -> Unit,
     onLoadAdaptiveRecommendations: () -> Unit,
     onFetchExamInfo: (String) -> Unit,
     onUpdateMajorAndGrade: (Major, Int) -> Unit,
+    onOpenReviewQuiz: (PdfUpload) -> Unit,
+    onDeletePdfHistory: (PdfUpload) -> Unit,
     onSignOut: () -> Unit
 ) {
     val uriHandler = LocalUriHandler.current
+    val reduceMotion = rememberReduceMotionEnabled()
     var showProfileDialog by remember { mutableStateOf(false) }
     var showNotificationsDialog by remember { mutableStateOf(false) }
+    var isHistoryExpanded by rememberSaveable { mutableStateOf(false) }
+    var pendingDeleteUpload by remember { mutableStateOf<PdfUpload?>(null) }
     var customExamQuery by remember { mutableStateOf("") }
+
+    // Array historyList terpotong maksimal 10 data (FIFO) & filter preview 5 data teratas
+    val historyList = remember(pdfUploads) { SoloTryOutViewModel.trimHistoryListToMax(pdfUploads) }
+    val previewHistoryList = remember(historyList) {
+        SoloTryOutViewModel.filterPreviewHistory(historyList, isExpanded = false)
+    }
+    val extraHistoryList = remember(historyList) {
+        if (historyList.size > AppConfig.MAX_PDF_HISTORY_PREVIEW) {
+            historyList.drop(AppConfig.MAX_PDF_HISTORY_PREVIEW)
+        } else {
+            emptyList()
+        }
+    }
 
     val userName = profile?.name?.ifBlank { "Pelajar" } ?: "Pelajar"
     val userGrade = profile?.grade?.toInt() ?: 10
@@ -291,7 +342,7 @@ fun DashboardScreen(
                                 color = MaterialTheme.colorScheme.onPrimaryContainer
                             )
                             Text(
-                                text = "Upload modul/catatan PDF (maks. 20 MB) jadi soal numerasi TKA & SNBT lengkap dengan pembahasan 2 metode.",
+                                text = "Upload modul/catatan PDF (maks. 50 MB, 1000 hal.) jadi soal numerasi TKA & SNBT lengkap dengan pembahasan 2 metode.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onPrimaryContainer
                             )
@@ -458,8 +509,8 @@ fun DashboardScreen(
             }
         }
 
-        // 7. Riwayat Upload PDF
-        if (pdfUploads.isNotEmpty()) {
+        // 7. Riwayat Upload PDF Terakhir (Preview maks. 5 item, expand hingga 10, Swipe-to-Delete)
+        if (historyList.isNotEmpty()) {
             item {
                 Card(
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -469,39 +520,112 @@ fun DashboardScreen(
                         modifier = Modifier.padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Text("Riwayat Upload PDF Terakhir", style = MaterialTheme.typography.titleMedium)
-                        pdfUploads.take(4).forEachIndexed { idx, upload ->
-                            if (idx > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                            Row(
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Riwayat Upload PDF Terakhir", style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                text = "${historyList.size}/${AppConfig.MAX_PDF_HISTORY_STORED}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+
+                        previewHistoryList.forEachIndexed { idx, upload ->
+                            key(upload.id.ifBlank { "preview_$idx" }) {
+                                if (idx > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                SwipeablePdfHistoryRow(
+                                    upload = upload,
+                                    reduceMotion = reduceMotion,
+                                    isLoadingQuiz = loadingQuizUploadId == upload.id,
+                                    onOpenReviewQuiz = { onOpenReviewQuiz(upload) },
+                                    onRequestDelete = { pendingDeleteUpload = upload }
+                                )
+                            }
+                        }
+
+                        if (extraHistoryList.isNotEmpty()) {
+                            AnimatedVisibility(
+                                visible = isHistoryExpanded,
+                                enter = if (reduceMotion) {
+                                    EnterTransition.None
+                                } else {
+                                    expandVertically(
+                                        animationSpec = tween(
+                                            durationMillis = AppConfig.DURATION_PAGE_TRANSITION_MS,
+                                            easing = CubicBezierEasing(0.2f, 0.0f, 0.0f, 1.0f)
+                                        )
+                                    ) + fadeIn(animationSpec = tween(AppConfig.DURATION_MICRO_INTERACTION_MS))
+                                },
+                                exit = if (reduceMotion) {
+                                    ExitTransition.None
+                                } else {
+                                    shrinkVertically(
+                                        animationSpec = tween(
+                                            durationMillis = 200,
+                                            easing = CubicBezierEasing(0.4f, 0.0f, 1.0f, 1.0f)
+                                        )
+                                    ) + fadeOut(animationSpec = tween(150))
+                                }
+                            ) {
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    extraHistoryList.forEachIndexed { idx, upload ->
+                                        key(upload.id.ifBlank { "extra_$idx" }) {
+                                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                            SwipeablePdfHistoryRow(
+                                                upload = upload,
+                                                reduceMotion = reduceMotion,
+                                                isLoadingQuiz = loadingQuizUploadId == upload.id,
+                                                onOpenReviewQuiz = { onOpenReviewQuiz(upload) },
+                                                onRequestDelete = { pendingDeleteUpload = upload }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            val chevronRotation by animateFloatAsState(
+                                targetValue = if (isHistoryExpanded) 180f else 0f,
+                                animationSpec = tween(durationMillis = AppConfig.DURATION_PAGE_TRANSITION_MS),
+                                label = "historyChevronRotation"
+                            )
+                            Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(vertical = 4.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
+                                    .heightIn(min = 48.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable { isHistoryExpanded = !isHistoryExpanded }
+                                    .testTag("pdf_history_expand_button"),
+                                contentAlignment = Alignment.Center
                             ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = upload.filename,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = FontWeight.Medium,
-                                        maxLines = 1
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.KeyboardArrowDown,
+                                        contentDescription = if (isHistoryExpanded) {
+                                            "Tutup sisa riwayat PDF"
+                                        } else {
+                                            "Tampilkan sisa riwayat PDF"
+                                        },
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier
+                                            .size(24.dp)
+                                            .rotate(chevronRotation)
                                     )
                                     Text(
-                                        text = "${upload.pageCount} hal. • ${upload.questionsGenerated} soal dibuat",
-                                        style = MaterialTheme.typography.bodySmall,
+                                        text = if (isHistoryExpanded) {
+                                            "Tutup"
+                                        } else {
+                                            "Lihat ${extraHistoryList.size} lainnya"
+                                        },
+                                        style = MaterialTheme.typography.labelMedium,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
-                                Text(
-                                    text = when (upload.status) {
-                                        "completed" -> "Tersimpan"
-                                        "review_ready" -> "Siap Review"
-                                        "failed" -> "Gagal"
-                                        else -> "Proses"
-                                    },
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = if (upload.status == "completed") SuccessGreen else MaterialTheme.colorScheme.primary
-                                )
                             }
                         }
                     }
@@ -654,6 +778,195 @@ fun DashboardScreen(
                 TextButton(onClick = { showNotificationsDialog = false }) { Text("Tutup") }
             }
         )
+    }
+
+    pendingDeleteUpload?.let { target ->
+        AlertDialog(
+            onDismissRequest = { pendingDeleteUpload = null },
+            title = { Text("Hapus Riwayat PDF?") },
+            text = {
+                Text("Yakin ingin menghapus riwayat \"${target.filename}\" dari daftar?")
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onDeletePdfHistory(target)
+                        pendingDeleteUpload = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                    modifier = Modifier.testTag("confirm_delete_pdf_history_button")
+                ) {
+                    Text("Hapus")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDeleteUpload = null }) {
+                    Text("Batal")
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun SwipeablePdfHistoryRow(
+    upload: PdfUpload,
+    reduceMotion: Boolean,
+    isLoadingQuiz: Boolean,
+    onOpenReviewQuiz: () -> Unit,
+    onRequestDelete: () -> Unit
+) {
+    val scope = rememberCoroutineScope()
+    val revealWidthDp = 64.dp
+    val revealWidthPx = with(LocalDensity.current) { revealWidthDp.toPx() }
+    val offsetX = remember(upload.id) { Animatable(0f) }
+
+    val isClickableReview = SoloTryOutViewModel.isReviewReadyClickable(upload.status)
+    val (statusLabel, statusColor) = when (upload.status) {
+        "completed" -> "Selesai" to SuccessGreen
+        "review_ready" -> "Siap Review" to MaterialTheme.colorScheme.primary
+        "failed" -> "Gagal" to MaterialTheme.colorScheme.error
+        else -> "Proses" to MaterialTheme.colorScheme.tertiary
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .testTag("pdf_history_item_${upload.id}")
+    ) {
+        // Latar kanan: tombol ikon Tempat Sampah berwarna Merah yang muncul saat digeser ke kiri
+        Box(
+            modifier = Modifier
+                .matchParentSize()
+                .background(MaterialTheme.colorScheme.errorContainer)
+                .padding(end = 6.dp),
+            contentAlignment = Alignment.CenterEnd
+        ) {
+            IconButton(
+                onClick = {
+                    scope.launch {
+                        offsetX.animateTo(0f, animationSpec = tween(AppConfig.DURATION_MICRO_INTERACTION_MS))
+                    }
+                    onRequestDelete()
+                },
+                modifier = Modifier
+                    .size(48.dp)
+                    .testTag("pdf_history_delete_button_${upload.id}")
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Delete,
+                    contentDescription = "Hapus riwayat ${upload.filename}",
+                    tint = MaterialTheme.colorScheme.error
+                )
+            }
+        }
+
+        // Konten baris foreground yang dapat digeser ke kiri (swipe-left) & diklik saat "Siap Review"
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .offset { IntOffset(offsetX.value.roundToInt(), 0) }
+                .background(MaterialTheme.colorScheme.surface)
+                .pointerInput(upload.id, revealWidthPx) {
+                    detectHorizontalDragGestures(
+                        onDragEnd = {
+                            scope.launch {
+                                val target = if (offsetX.value < -revealWidthPx * 0.4f) -revealWidthPx else 0f
+                                if (reduceMotion) {
+                                    offsetX.snapTo(target)
+                                } else {
+                                    offsetX.animateTo(
+                                        targetValue = target,
+                                        animationSpec = spring(dampingRatio = 0.8f, stiffness = 500f)
+                                    )
+                                }
+                            }
+                        },
+                        onDragCancel = {
+                            scope.launch { offsetX.animateTo(0f) }
+                        },
+                        onHorizontalDrag = { change, dragAmount ->
+                            val next = (offsetX.value + dragAmount).coerceIn(-revealWidthPx, 0f)
+                            if (dragAmount < 0f || offsetX.value < 0f) {
+                                change.consume()
+                                scope.launch { offsetX.snapTo(next) }
+                            }
+                        }
+                    )
+                }
+                .clickable(enabled = offsetX.value < -1f || isClickableReview) {
+                    if (offsetX.value < -1f) {
+                        scope.launch { offsetX.animateTo(0f) }
+                    } else if (isClickableReview && !isLoadingQuiz) {
+                        onOpenReviewQuiz()
+                    }
+                }
+                .padding(vertical = 6.dp, horizontal = 4.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = upload.filename,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1
+                )
+                Text(
+                    text = "${upload.pageCount} hal. • ${upload.questionsGenerated} soal dibuat",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Spacer(modifier = Modifier.width(8.dp))
+            if (isClickableReview) {
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(MaterialTheme.colorScheme.primaryContainer)
+                        .clickable(enabled = !isLoadingQuiz) {
+                            if (offsetX.value < -1f) {
+                                scope.launch { offsetX.animateTo(0f) }
+                            } else {
+                                onOpenReviewQuiz()
+                            }
+                        }
+                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                        .testTag("pdf_history_review_button_${upload.id}"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    if (isLoadingQuiz) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(14.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Rounded.PlayArrow,
+                            contentDescription = "Mulai kuis ${upload.filename}",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(14.dp)
+                        )
+                    }
+                    Text(
+                        text = statusLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = statusColor
+                    )
+                }
+            } else {
+                Text(
+                    text = statusLabel,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = statusColor
+                )
+            }
+        }
     }
 }
 

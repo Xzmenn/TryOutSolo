@@ -38,7 +38,7 @@
       "properties": {
         "userId": { "type": "string", "description": "Firebase Auth UID pemilik" },
         "filename": { "type": "string", "description": "Nama file PDF" },
-        "pageCount": { "type": "integer", "description": "Jumlah halaman PDF (1-100)" },
+        "pageCount": { "type": "integer", "description": "Jumlah halaman PDF (1-1000)" },
         "major": { "type": "string", "enum": ["SMA", "RPL", "TKJ", "DKV", "PRODUKSI_FILM"] },
         "topic": { "type": "string", "description": "Topik spesifik opsional" },
         "status": { "type": "string", "enum": ["processing", "review_ready", "completed", "failed"] },

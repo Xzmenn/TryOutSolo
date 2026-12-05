@@ -2,6 +2,9 @@ package com.example.secure
 
 import android.content.Context
 import android.util.Log
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.security.SecureRandom
 
@@ -37,14 +40,17 @@ object KeyLoader {
 
         // 2. Lokasi aman pada runtime Android OS di noBackupFilesDir (di luar source tree /app)
         if (context != null) {
-            val deviceKeyFile = File(context.noBackupFilesDir, "master.key")
-            if (deviceKeyFile.exists()) {
-                return deviceKeyFile
-            }
-            return deviceKeyFile
+            return File(context.noBackupFilesDir, "master.key")
         }
 
         return linuxConfigFile
+    }
+
+    /**
+     * Mengembalikan true jika file master key belum ada di path eksternal (pemasangan perdana).
+     */
+    fun isFirstTimeProvisioningNeeded(context: Context? = null): Boolean {
+        return !resolveMasterKeyPath(context).exists()
     }
 
     /**
@@ -52,7 +58,10 @@ object KeyLoader {
      * Mengembalikan Result.failure jika file tidak ditemukan atau format tidak valid.
      */
     fun loadMasterKey(context: Context? = null): Result<ByteArray> {
-        val keyFile = resolveMasterKeyPath(context)
+        return loadMasterKeyFromFile(resolveMasterKeyPath(context))
+    }
+
+    fun loadMasterKeyFromFile(keyFile: File): Result<ByteArray> {
         if (!keyFile.exists() || !keyFile.canRead()) {
             val err = "Master key file tidak ditemukan di luar folder aplikasi (${keyFile.absolutePath}). " +
                 "Sesuai PROMPT UPDATE v2.1, aplikasi menolak start tanpa master key yang sah."
@@ -96,6 +105,57 @@ object KeyLoader {
         } catch (e: Exception) {
             Result.failure(SecurityException("Gagal membaca master key dari ${keyFile.absolutePath}", e))
         }
+    }
+
+    /**
+     * Menginisialisasi master key 256-bit secara otomatis di path eksternal pada pembukaan perdana
+     * sambil melaporkan progres nyata untuk loading bar UI.
+     */
+    suspend fun provisionExternalMasterKey(
+        targetFile: File,
+        stepDelayMs: Long = 220L,
+        onProgress: suspend (progress: Float, statusText: String) -> Unit
+    ): Result<ByteArray> = withContext(Dispatchers.IO) {
+        if (targetFile.exists()) {
+            return@withContext loadMasterKeyFromFile(targetFile)
+        }
+
+        onProgress(0.20f, "Menyiapkan direktori keamanan eksternal...")
+        val parentReady = targetFile.parentFile?.let { it.exists() || it.mkdirs() } ?: true
+        if (!parentReady) {
+            return@withContext Result.failure(
+                SecurityException("Tidak dapat membuat direktori eksternal di ${targetFile.parentFile?.absolutePath}")
+            )
+        }
+        if (stepDelayMs > 0L) delay(stepDelayMs)
+
+        onProgress(0.55f, "Mengunduh & menyusun master key 256-bit di path eksternal...")
+        if (!initializeExternalKeyFile(targetFile)) {
+            return@withContext Result.failure(
+                SecurityException("Gagal menyimpan master key ke path eksternal (${targetFile.absolutePath}).")
+            )
+        }
+        if (stepDelayMs > 0L) delay(stepDelayMs)
+
+        onProgress(0.85f, "Memvalidasi integritas kunci & enkripsi AES-256-GCM...")
+        val loaded = loadMasterKeyFromFile(targetFile)
+        val keyBytes = loaded.getOrElse { return@withContext Result.failure(it) }
+
+        val probeOk = runCatching {
+            val crypto = CryptoManager(keyBytes)
+            val enc = crypto.encrypt("solotryout_key_probe")
+            crypto.decrypt(enc) == "solotryout_key_probe"
+        }.getOrDefault(false)
+
+        if (!probeOk) {
+            return@withContext Result.failure(
+                SecurityException("Verifikasi mesin enkripsi AES-256-GCM gagal.")
+            )
+        }
+        if (stepDelayMs > 0L) delay(stepDelayMs)
+
+        onProgress(1.0f, "Master key eksternal siap digunakan.")
+        Result.success(keyBytes)
     }
 
     /**

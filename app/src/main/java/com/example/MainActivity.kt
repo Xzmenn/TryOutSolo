@@ -10,6 +10,8 @@ import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -17,6 +19,7 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -38,6 +41,7 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccountTree
@@ -55,6 +59,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -71,6 +76,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -80,13 +86,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -140,11 +149,40 @@ class MainActivity : ComponentActivity() {
         val aiService = AiService(applicationContext)
 
         setContent {
+            val reduceMotion = rememberReduceMotionEnabled()
+            val targetKeyFile = remember { KeyLoader.resolveMasterKeyPath(applicationContext) }
+            var isProvisioningKey by remember {
+                mutableStateOf(KeyLoader.isFirstTimeProvisioningNeeded(applicationContext))
+            }
+            var provisioningProgress by remember { mutableFloatStateOf(0.08f) }
+            var provisioningStatus by remember {
+                mutableStateOf("Memeriksa keamanan master key eksternal...")
+            }
             var masterKeyResult by remember {
-                mutableStateOf(KeyLoader.loadMasterKey(applicationContext))
+                mutableStateOf(
+                    if (isProvisioningKey) Result.failure(IllegalStateException("Menyiapkan master key perdana..."))
+                    else KeyLoader.loadMasterKey(applicationContext)
+                )
             }
             var showSplash by rememberSaveable { mutableStateOf(true) }
             var currentUser by remember { mutableStateOf<FirebaseUser?>(Firebase.auth.currentUser) }
+
+            LaunchedEffect(isProvisioningKey) {
+                if (isProvisioningKey) {
+                    val result = KeyLoader.provisionExternalMasterKey(
+                        targetFile = targetKeyFile,
+                        stepDelayMs = if (reduceMotion) 0L else 240L
+                    ) { progress, status ->
+                        provisioningProgress = progress
+                        provisioningStatus = status
+                    }
+                    masterKeyResult = result
+                    isProvisioningKey = false
+                    if (result.isSuccess) {
+                        showSplash = false
+                    }
+                }
+            }
 
             DisposableEffect(Unit) {
                 val listener = FirebaseAuth.AuthStateListener { auth ->
@@ -157,17 +195,30 @@ class MainActivity : ComponentActivity() {
             }
 
             val keyFailure = masterKeyResult.exceptionOrNull()
-            if (keyFailure != null) {
+            if (isProvisioningKey) {
+                SoloTryOutTheme(major = Major.SMA) {
+                    MasterKeyProvisioningScreen(
+                        progress = provisioningProgress,
+                        statusText = provisioningStatus,
+                        targetPath = targetKeyFile.absolutePath,
+                        reduceMotion = reduceMotion
+                    )
+                }
+            } else if (keyFailure != null) {
                 SoloTryOutTheme(major = Major.SMA) {
                     MasterKeyErrorScreen(
                         errorMessage = keyFailure.localizedMessage ?: "Master key tidak ditemukan.",
-                        targetPath = KeyLoader.resolveMasterKeyPath(applicationContext).absolutePath,
+                        targetPath = targetKeyFile.absolutePath,
                         onRetry = {
                             masterKeyResult = KeyLoader.loadMasterKey(applicationContext)
                         },
                         onGenerateKey = {
-                            KeyLoader.initializeExternalKeyFile(KeyLoader.resolveMasterKeyPath(applicationContext))
-                            masterKeyResult = KeyLoader.loadMasterKey(applicationContext)
+                            if (targetKeyFile.exists()) {
+                                targetKeyFile.delete()
+                            }
+                            provisioningProgress = 0.08f
+                            provisioningStatus = "Menyiapkan keamanan master key eksternal..."
+                            isProvisioningKey = true
                         }
                     )
                 }
@@ -207,6 +258,125 @@ class MainActivity : ComponentActivity() {
                         AuthenticatedSoloTryOutApp(
                             viewModel = vm,
                             secureLocalStore = secureLocalStore
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MasterKeyProvisioningScreen(
+    progress: Float,
+    statusText: String,
+    targetPath: String,
+    reduceMotion: Boolean
+) {
+    val animatedProgress by animateFloatAsState(
+        targetValue = progress.coerceIn(0f, 1f),
+        animationSpec = if (reduceMotion) {
+            snap()
+        } else {
+            tween(
+                durationMillis = AppConfig.DURATION_PAGE_TRANSITION_MS,
+                easing = CubicBezierEasing(0.4f, 0.0f, 0.2f, 1.0f)
+            )
+        },
+        label = "master_key_provisioning_progress"
+    )
+    val percent = (animatedProgress * 100).toInt().coerceIn(0, 100)
+
+    Surface(
+        modifier = Modifier.fillMaxSize(),
+        color = MaterialTheme.colorScheme.background
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(24.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Column(
+                modifier = Modifier.widthIn(max = 420.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+                Image(
+                    painter = painterResource(id = R.drawable.app_icon_play_1796218927120),
+                    contentDescription = "Logo SoloTryOut",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .size(84.dp)
+                        .clip(CircleShape)
+                )
+
+                Text(
+                    text = "SoloTryOut",
+                    style = MaterialTheme.typography.headlineMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onBackground
+                )
+
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Security,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = "Menyiapkan Master Key",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                            Text(
+                                text = "$percent%",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+
+                        LinearProgressIndicator(
+                            progress = { animatedProgress },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(8.dp)
+                                .clip(RoundedCornerShape(50))
+                                .testTag("master_key_loading_bar"),
+                            strokeCap = StrokeCap.Round
+                        )
+
+                        Text(
+                            text = statusText,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+
+                        Text(
+                            text = "Path eksternal: $targetPath",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.outline,
+                            maxLines = 2
                         )
                     }
                 }
@@ -355,6 +525,7 @@ private fun AuthenticatedSoloTryOutApp(
     val examInfoState by viewModel.examInfoState.collectAsStateWithLifecycle()
     val notifications by viewModel.notifications.collectAsStateWithLifecycle()
     val actionMessage by viewModel.actionMessage.collectAsStateWithLifecycle()
+    val loadingReviewQuizUploadId by viewModel.loadingReviewQuizUploadId.collectAsStateWithLifecycle()
 
     // 2. On-Demand Menu streams: Bank Soal & Practice
     val isBankNeeded = (MainTab.BANK_SOAL.name in loadedTabs) || practiceState.isActive
@@ -383,7 +554,7 @@ private fun AuthenticatedSoloTryOutApp(
     val activeMajor = Major.fromRaw(profile?.major)
     val userGrade = profile?.grade?.toInt() ?: 10
     val savedQuestions = (questionsState as? UiState.Success)?.data ?: emptyList()
-    val pdfUploads = (pdfUploadsState as? UiState.Success)?.data ?: emptyList()
+    val pdfUploads by viewModel.historyListState.collectAsStateWithLifecycle()
     val attempts = (attemptsState as? UiState.Success)?.data ?: emptyList()
     val leaderboard = (leaderboardState as? UiState.Success)?.data ?: emptyList()
 
@@ -633,6 +804,7 @@ private fun AuthenticatedSoloTryOutApp(
                                             notifications = notifications,
                                             adaptiveRecommendations = adaptiveRecommendations,
                                             examInfoState = examInfoState,
+                                            loadingQuizUploadId = loadingReviewQuizUploadId,
                                             onOpenUploadPdf = {
                                                 pdfInitialTopic = ""
                                                 viewModel.resetPdfFlow()
@@ -667,6 +839,12 @@ private fun AuthenticatedSoloTryOutApp(
                                             },
                                             onUpdateMajorAndGrade = { m, g ->
                                                 viewModel.updateMajorAndGrade(m, g)
+                                            },
+                                            onOpenReviewQuiz = { upload ->
+                                                viewModel.startQuizFromPdfHistory(upload)
+                                            },
+                                            onDeletePdfHistory = { upload ->
+                                                viewModel.deletePdfHistoryItem(upload.id)
                                             },
                                             onSignOut = {
                                                 secureLocalStore.clearSession()

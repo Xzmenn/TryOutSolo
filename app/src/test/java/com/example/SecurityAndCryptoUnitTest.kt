@@ -21,6 +21,10 @@ class SecurityAndCryptoUnitTest {
         assertEquals(240, AppConfig.DURATION_PAGE_TRANSITION_MS)
         assertEquals(150, AppConfig.DURATION_MICRO_INTERACTION_MS)
         assertEquals(5, AppConfig.DAILY_PDF_FREE_QUOTA)
+        assertEquals(1000, AppConfig.MAX_PDF_PAGES)
+        assertEquals(50L * 1024L * 1024L, AppConfig.MAX_PDF_SIZE_BYTES)
+        assertEquals(1000, com.example.util.PdfHelper.MAX_PAGES)
+        assertEquals(50L * 1024L * 1024L, com.example.util.PdfHelper.MAX_FILE_SIZE_BYTES)
     }
 
     @Test
@@ -120,5 +124,29 @@ class SecurityAndCryptoUnitTest {
         val afterTamper = store.readEncryptedValue("session_token")
         assertEquals(null, afterTamper)
         assertFalse(backingMap.containsKey("session_token"))
+    }
+
+    @Test
+    fun testFirstLaunchProvisionExternalMasterKeyProgress() = kotlinx.coroutines.test.runTest {
+        val tempDir = File(System.getProperty("java.io.tmpdir"), "solotryout_prov_${System.nanoTime()}")
+        val targetFile = File(tempDir, "master.key")
+        try {
+            assertFalse(targetFile.exists())
+            val reportedProgress = mutableListOf<Float>()
+            val result = KeyLoader.provisionExternalMasterKey(
+                targetFile = targetFile,
+                stepDelayMs = 0L
+            ) { progress, _ ->
+                reportedProgress.add(progress)
+            }
+
+            assertTrue(result.isSuccess)
+            assertTrue(targetFile.exists())
+            assertEquals(32, result.getOrThrow().size)
+            assertTrue(reportedProgress.size >= 3)
+            assertEquals(1.0f, reportedProgress.last())
+        } finally {
+            tempDir.deleteRecursively()
+        }
     }
 }

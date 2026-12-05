@@ -3,6 +3,7 @@ package com.example.viewmodel
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.config.AppConfig
 import com.example.data.AiService
 import com.example.data.CurriculumCatalog
 import com.example.data.PdfPreCheckResult
@@ -28,6 +29,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -51,6 +53,7 @@ data class PdfFlowState(
     val activeUploadId: String = "",
     val activeConfig: PdfGenerationConfig? = null,
     val reviewQuestions: List<QuestionItem> = emptyList(),
+    val removedQuestionIds: Set<String> = emptySet(),
     val errorMessage: String? = null,
     val isSaving: Boolean = false
 )
@@ -74,7 +77,8 @@ data class PracticeSessionState(
     val isFinished: Boolean = false,
     val isSubmittingFinish: Boolean = false,
     val earnedPoints: Long = 0L,
-    val saveError: String? = null
+    val saveError: String? = null,
+    val pendingPdfUploadId: String = ""
 )
 
 class SoloTryOutViewModel(
@@ -105,6 +109,20 @@ class SoloTryOutViewModel(
 
     val pdfUploadsState: StateFlow<UiState<List<PdfUpload>>> =
         repository.observePdfUploads(currentUserId).toUiStateFlow()
+
+    private val _deletedHistoryIds = MutableStateFlow<Set<String>>(emptySet())
+
+    // Struktur data array reaktif (historyList) untuk Riwayat Upload PDF (maks. 10 item FIFO)
+    val historyListState: StateFlow<List<PdfUpload>> =
+        combine(pdfUploadsState, _deletedHistoryIds) { state, deletedIds ->
+            val raw = (state as? UiState.Success)?.data ?: emptyList()
+            val visible = raw.filterNot { it.id in deletedIds }
+            trimHistoryListToMax(visible)
+        }.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+            initialValue = emptyList()
+        )
 
     val questionsState: StateFlow<UiState<List<QuestionItem>>> =
         repository.observeQuestions(currentUserId).toUiStateFlow()
@@ -143,7 +161,11 @@ class SoloTryOutViewModel(
     private val _actionMessage = MutableStateFlow<String?>(null)
     val actionMessage: StateFlow<String?> = _actionMessage.asStateFlow()
 
+    private val _loadingReviewQuizUploadId = MutableStateFlow<String?>(null)
+    val loadingReviewQuizUploadId: StateFlow<String?> = _loadingReviewQuizUploadId.asStateFlow()
+
     private var timerJob: Job? = null
+    private var preCheckJob: Job? = null
 
     init {
         viewModelScope.launch {
@@ -168,8 +190,9 @@ class SoloTryOutViewModel(
 
     // --- PDF UPLOAD & AI GENERATION PIPELINE ---
     fun setSelectedPdf(metadata: SelectedPdfMetadata) {
+        preCheckJob?.cancel()
         _pdfFlowState.value = PdfFlowState(selectedPdf = metadata)
-        viewModelScope.launch {
+        preCheckJob = viewModelScope.launch {
             val check = aiService.preCheckPdfNumericContent(metadata.bytes, metadata.filename)
             if (check.isSuccess) {
                 _pdfFlowState.update { it.copy(preCheck = check.getOrNull()) }
@@ -178,12 +201,19 @@ class SoloTryOutViewModel(
     }
 
     fun resetPdfFlow() {
+        preCheckJob?.cancel()
+        val currentPdf = _pdfFlowState.value.selectedPdf
+        if (currentPdf != null) {
+            repository.purgePdfMemoryAndCache(currentPdf)
+        }
         _pdfFlowState.value = PdfFlowState()
     }
 
     fun generateQuestionsFromSelectedPdf(config: PdfGenerationConfig, profile: UserProfile?) {
         val pdf = _pdfFlowState.value.selectedPdf ?: return
         if (_pdfFlowState.value.step != PdfPipelineStep.IDLE) return
+        preCheckJob?.cancel()
+        val existingUploadId = _pdfFlowState.value.activeUploadId
         viewModelScope.launch {
             _pdfFlowState.update {
                 it.copy(
@@ -192,28 +222,57 @@ class SoloTryOutViewModel(
                     errorMessage = null
                 )
             }
-            val uploadRes = repository.createPdfUpload(
-                filename = pdf.filename,
-                pageCount = pdf.pageCount,
-                major = config.major,
-                topic = config.specificTopic.ifBlank { _pdfFlowState.value.preCheck?.detectedTopic ?: "Materi PDF" }
-            )
-            if (uploadRes.isFailure) {
-                _pdfFlowState.update {
-                    it.copy(
-                        step = PdfPipelineStep.IDLE,
-                        errorMessage = uploadRes.exceptionOrNull()?.localizedMessage ?: "Gagal mencatat upload."
+            val uploadId = if (existingUploadId.isNotBlank()) {
+                val statusReset = repository.updatePdfUploadStatus(existingUploadId, "processing", 0)
+                if (statusReset.isFailure) {
+                    val created = repository.createPdfUpload(
+                        filename = pdf.filename,
+                        pageCount = pdf.pageCount,
+                        major = config.major,
+                        topic = config.specificTopic.ifBlank { _pdfFlowState.value.preCheck?.detectedTopic ?: "Materi PDF" }
                     )
+                    if (created.isFailure) {
+                        _pdfFlowState.update {
+                            it.copy(
+                                step = PdfPipelineStep.IDLE,
+                                errorMessage = created.exceptionOrNull()?.localizedMessage ?: "Gagal mencatat upload."
+                            )
+                        }
+                        return@launch
+                    }
+                    created.getOrThrow()
+                } else {
+                    existingUploadId
                 }
-                return@launch
+            } else {
+                val uploadRes = repository.createPdfUpload(
+                    filename = pdf.filename,
+                    pageCount = pdf.pageCount,
+                    major = config.major,
+                    topic = config.specificTopic.ifBlank { _pdfFlowState.value.preCheck?.detectedTopic ?: "Materi PDF" }
+                )
+                if (uploadRes.isFailure) {
+                    _pdfFlowState.update {
+                        it.copy(
+                            step = PdfPipelineStep.IDLE,
+                            errorMessage = uploadRes.exceptionOrNull()?.localizedMessage ?: "Gagal mencatat upload."
+                        )
+                    }
+                    return@launch
+                }
+                uploadRes.getOrThrow()
             }
-            val uploadId = uploadRes.getOrThrow()
             _pdfFlowState.update { it.copy(activeUploadId = uploadId, step = PdfPipelineStep.ANALYZING) }
 
             delay(350L)
             _pdfFlowState.update { it.copy(step = PdfPipelineStep.GENERATING) }
 
-            val genRes = aiService.generateQuestionsFromPdf(pdf.bytes, pdf.filename, config)
+            val genRes = aiService.generateQuestionsFromPdf(
+                pdfBytes = pdf.bytes,
+                filename = pdf.filename,
+                config = config,
+                detectedSubject = _pdfFlowState.value.preCheck?.detectedSubject.orEmpty()
+            )
             if (genRes.isFailure) {
                 repository.updatePdfUploadStatus(uploadId, "failed", 0)
                 _pdfFlowState.update {
@@ -227,12 +286,28 @@ class SoloTryOutViewModel(
 
             _pdfFlowState.update { it.copy(step = PdfPipelineStep.VALIDATING) }
             val generated = genRes.getOrThrow().distinctBy { it.questionText.trim().lowercase() }
-            repository.updatePdfUploadStatus(uploadId, "review_ready", generated.size)
 
+            // Simpan soal ke Firestore segera saat status menjadi "review_ready"
+            // agar data soal dipertahankan meski user menutup halaman review.
+            val saveRes = repository.saveGeneratedQuestionsForReview(uploadId, generated, profile)
+            if (saveRes.isFailure) {
+                repository.updatePdfUploadStatus(uploadId, "failed", 0)
+                _pdfFlowState.update {
+                    it.copy(
+                        step = PdfPipelineStep.IDLE,
+                        errorMessage = saveRes.exceptionOrNull()?.localizedMessage
+                            ?: "Gagal menyimpan soal berstatus Siap Review."
+                    )
+                }
+                return@launch
+            }
+
+            val persistedQuestions = saveRes.getOrThrow()
             _pdfFlowState.update {
                 it.copy(
                     step = PdfPipelineStep.IDLE,
-                    reviewQuestions = generated
+                    reviewQuestions = persistedQuestions,
+                    removedQuestionIds = emptySet()
                 )
             }
         }
@@ -251,10 +326,14 @@ class SoloTryOutViewModel(
     fun deleteReviewQuestion(index: Int) {
         _pdfFlowState.update { state ->
             val list = state.reviewQuestions.toMutableList()
+            val updatedRemoved = state.removedQuestionIds.toMutableSet()
             if (index in list.indices) {
-                list.removeAt(index)
+                val removed = list.removeAt(index)
+                if (removed.id.isNotBlank()) {
+                    updatedRemoved.add(removed.id)
+                }
             }
-            state.copy(reviewQuestions = list)
+            state.copy(reviewQuestions = list, removedQuestionIds = updatedRemoved)
         }
     }
 
@@ -270,22 +349,41 @@ class SoloTryOutViewModel(
 
         viewModelScope.launch {
             _pdfFlowState.update { it.copy(isSaving = true, errorMessage = null) }
-            val res = repository.saveReviewedQuestions(state.activeUploadId, toSave, profile)
-            if (res.isFailure) {
+            val activeUploadId = state.activeUploadId
+            val selectedPdfMeta = state.selectedPdf
+
+            val syncRes = if (activeUploadId.isNotBlank()) {
+                repository.syncReviewedQuestions(
+                    uploadId = activeUploadId,
+                    questions = toSave,
+                    removedQuestionIds = state.removedQuestionIds
+                )
+            } else {
+                Result.success(Unit)
+            }
+
+            if (syncRes.isFailure) {
                 _pdfFlowState.update {
                     it.copy(
                         isSaving = false,
-                        errorMessage = res.exceptionOrNull()?.localizedMessage ?: "Gagal menyimpan soal ke Bank Soal."
+                        errorMessage = syncRes.exceptionOrNull()?.localizedMessage ?: "Gagal menyimpan perubahan soal."
                     )
                 }
                 return@launch
             }
 
-            val pdfName = state.selectedPdf?.filename ?: "Materi PDF"
+            // Hapus data file PDF asli dari memori & cache agar aplikasi tetap ringan (optimasi storage)
+            repository.purgePdfMemoryAndCache(selectedPdfMeta)
+
+            val pdfName = selectedPdfMeta?.filename ?: "Materi PDF"
             _notifications.update {
-                listOf("${toSave.size} soal berhasil dibuat dari PDF $pdfName.") + it.take(9)
+                listOf("${toSave.size} soal siap dikerjakan dari PDF $pdfName.") + it.take(9)
             }
-            _actionMessage.value = "${toSave.size} soal berhasil disimpan ke Bank Soal Pribadi."
+            _actionMessage.value = if (startPracticeNow) {
+                "${toSave.size} soal siap dikerjakan. Selesaikan kuis untuk mengubah status ke Selesai."
+            } else {
+                "${toSave.size} soal dipertahankan. Ketuk 'Siap Review' di riwayat kapan saja untuk mulai kuis."
+            }
             _pdfFlowState.value = PdfFlowState()
             if (startPracticeNow) {
                 startPracticeWithQuestions(
@@ -293,10 +391,59 @@ class SoloTryOutViewModel(
                     topicTitle = toSave.firstOrNull()?.topic ?: pdfName,
                     cpElement = toSave.firstOrNull()?.cpElement ?: CpElement.BILANGAN.label,
                     sourceType = "PDF",
-                    questions = toSave
+                    questions = toSave,
+                    pendingPdfUploadId = activeUploadId
                 )
             }
             onSaved()
+        }
+    }
+
+    /**
+     * Membuka halaman kuis dari item riwayat PDF berstatus "Siap Review".
+     * Status tetap "review_ready" sampai user benar-benar menyelesaikan sesi kuis.
+     */
+    fun startQuizFromPdfHistory(upload: PdfUpload) {
+        if (!isReviewReadyClickable(upload.status) || _loadingReviewQuizUploadId.value != null) return
+        viewModelScope.launch {
+            _loadingReviewQuizUploadId.value = upload.id
+            val res = repository.getQuestionsForPdfUpload(
+                uploadId = upload.id,
+                fallbackFilename = upload.filename,
+                expectedLimit = upload.questionsGenerated.toInt().coerceIn(1, 50)
+            )
+            _loadingReviewQuizUploadId.value = null
+            if (res.isFailure) {
+                _actionMessage.value = res.exceptionOrNull()?.localizedMessage ?: "Gagal memuat soal kuis PDF."
+                return@launch
+            }
+            val loadedQuestions = res.getOrThrow()
+            if (loadedQuestions.isEmpty()) {
+                _actionMessage.value = "Data soal untuk ${upload.filename} belum tersimpan. Silakan buat ulang dari PDF."
+                return@launch
+            }
+            startPracticeWithQuestions(
+                mode = PracticeMode.PDF_SAYA,
+                topicTitle = upload.topic.ifBlank { loadedQuestions.first().topic.ifBlank { upload.filename } },
+                cpElement = loadedQuestions.first().cpElement.ifBlank { CpElement.BILANGAN.label },
+                sourceType = "PDF",
+                questions = loadedQuestions,
+                pendingPdfUploadId = upload.id
+            )
+        }
+    }
+
+    fun deletePdfHistoryItem(uploadId: String) {
+        if (uploadId.isBlank()) return
+        _deletedHistoryIds.update { it + uploadId }
+        viewModelScope.launch {
+            val res = repository.deletePdfUpload(uploadId)
+            if (res.isFailure) {
+                _deletedHistoryIds.update { it - uploadId }
+                _actionMessage.value = res.exceptionOrNull()?.localizedMessage ?: "Gagal menghapus riwayat PDF."
+            } else {
+                _actionMessage.value = "Riwayat upload PDF dihapus."
+            }
         }
     }
 
@@ -392,7 +539,8 @@ class SoloTryOutViewModel(
         topicTitle: String,
         cpElement: String,
         sourceType: String,
-        questions: List<QuestionItem>
+        questions: List<QuestionItem>,
+        pendingPdfUploadId: String = ""
     ) {
         timerJob?.cancel()
         val initialTimer = if (mode.hasTimer) questions.size * 90 else null
@@ -403,7 +551,8 @@ class SoloTryOutViewModel(
             cpElement = cpElement,
             sourceType = sourceType,
             questions = questions,
-            remainingSeconds = initialTimer
+            remainingSeconds = initialTimer,
+            pendingPdfUploadId = pendingPdfUploadId
         )
         timerJob = viewModelScope.launch {
             while (true) {
@@ -508,6 +657,13 @@ class SoloTryOutViewModel(
                 durationSeconds = state.elapsedSeconds,
                 profile = profile
             )
+            // Setelah user menyelesaikan soal dari PDF: hapus PDF asli agar aplikasi tidak berat & ubah status jadi "Selesai"
+            if (state.pendingPdfUploadId.isNotBlank()) {
+                repository.completePdfUploadAfterPractice(
+                    uploadId = state.pendingPdfUploadId,
+                    questionsGenerated = state.questions.size
+                )
+            }
             _practiceState.update {
                 it.copy(
                     isFinished = true,
@@ -517,6 +673,43 @@ class SoloTryOutViewModel(
                     saveError = res.exceptionOrNull()?.localizedMessage
                 )
             }
+        }
+    }
+
+    companion object {
+        /**
+         * Menentukan apakah item riwayat PDF berstatus "Siap Review" dapat diklik untuk membuka kuis.
+         */
+        fun isReviewReadyClickable(status: String): Boolean = status == "review_ready"
+
+        /**
+         * Status PDF tetap "review_ready" saat user menutup halaman, dan hanya berubah menjadi
+         * "completed" ("Selesai") setelah user menyelesaikan sesi kuis soal tersebut.
+         */
+        fun resolveNextPdfStatusAfterQuiz(currentStatus: String): String =
+            if (currentStatus == "review_ready") "completed" else currentStatus
+
+        /**
+         * Memotong array historyList agar maksimal menyimpan 10 data terbaru (manajemen FIFO).
+         * Data di atas batas ke-10 (riwayat paling lama) otomatis terbuang.
+         */
+        fun trimHistoryListToMax(
+            rawList: List<PdfUpload>,
+            maxItems: Int = AppConfig.MAX_PDF_HISTORY_STORED
+        ): List<PdfUpload> = rawList.take(maxItems.coerceAtLeast(0))
+
+        /**
+         * Logika filtering array historyList untuk tampilan preview halaman utama:
+         * secara default hanya mengembalikan 5 item teratas, atau seluruh 10 item jika diperluas.
+         */
+        fun filterPreviewHistory(
+            historyList: List<PdfUpload>,
+            isExpanded: Boolean,
+            previewLimit: Int = AppConfig.MAX_PDF_HISTORY_PREVIEW
+        ): List<PdfUpload> = if (isExpanded) {
+            trimHistoryListToMax(historyList)
+        } else {
+            historyList.take(previewLimit.coerceAtLeast(0))
         }
     }
 

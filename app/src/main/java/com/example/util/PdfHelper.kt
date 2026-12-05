@@ -23,8 +23,8 @@ data class SelectedPdfMetadata(
 )
 
 object PdfHelper {
-    const val MAX_FILE_SIZE_BYTES = 20L * 1024L * 1024L // 20 MB
-    const val MAX_PAGES = 100
+    const val MAX_FILE_SIZE_BYTES = 50L * 1024L * 1024L // 50 MB
+    const val MAX_PAGES = 1000
     private val pdfBoxInitialized = AtomicBoolean(false)
     private val PDF_MAGIC = "%PDF-".toByteArray(Charsets.US_ASCII)
 
@@ -75,13 +75,14 @@ object PdfHelper {
 
                 if (sizeBytes > MAX_FILE_SIZE_BYTES) {
                     return@withContext Result.failure(
-                        IllegalArgumentException("Ukuran PDF melebihi batas maksimal 20 MB.")
+                        IllegalArgumentException("Ukuran PDF melebihi batas maksimal 50 MB.")
                     )
                 }
 
+                val initialCapacity = if (sizeBytes in 1L..MAX_FILE_SIZE_BYTES) sizeBytes.toInt() else 65536
                 val bytes = resolver.openInputStream(uri)?.use { input ->
-                    val buffer = ByteArray(8192)
-                    val out = java.io.ByteArrayOutputStream()
+                    val buffer = ByteArray(16384)
+                    val out = java.io.ByteArrayOutputStream(initialCapacity)
                     var total = 0L
                     while (true) {
                         val read = input.read(buffer)
@@ -89,7 +90,7 @@ object PdfHelper {
                         total += read
                         if (total > MAX_FILE_SIZE_BYTES) {
                             return@withContext Result.failure(
-                                IllegalArgumentException("Ukuran PDF melebihi batas maksimal 20 MB.")
+                                IllegalArgumentException("Ukuran PDF melebihi batas maksimal 50 MB.")
                             )
                         }
                         out.write(buffer, 0, read)
@@ -112,7 +113,7 @@ object PdfHelper {
                         pageCount = renderer.pageCount
                         if (pageCount > MAX_PAGES) {
                             return@withContext Result.failure(
-                                IllegalArgumentException("Jumlah halaman ($pageCount) melebihi batas maksimal 100 halaman.")
+                                IllegalArgumentException("Jumlah halaman ($pageCount) melebihi batas maksimal 1000 halaman.")
                             )
                         }
                         if (pageCount > 0) {
@@ -212,6 +213,33 @@ object PdfHelper {
                     e
                 )
             )
+        }
+    }
+
+    /**
+     * Menghapus file PDF asli dari memori dan direktori cache aplikasi setelah soal selesai
+     * diproses/disimpan ke Bank Soal, agar penggunaan storage & RAM tetap ringan.
+     */
+    fun purgeOriginalPdfData(context: Context?, metadata: SelectedPdfMetadata?) {
+        metadata?.let { meta ->
+            // Kosongkan byte array PDF asli di memori agar segera bisa dibersihkan GC
+            java.util.Arrays.fill(meta.bytes, 0.toByte())
+            // Daur ulang bitmap preview halaman pertama jika masih aktif
+            meta.firstPagePreview?.let { bmp ->
+                if (!bmp.isRecycled) {
+                    bmp.recycle()
+                }
+            }
+        }
+        // Hapus file sementara PDF di cacheDir aplikasi agar storage tidak membengkak
+        runCatching {
+            val cacheDir = context?.cacheDir ?: return@runCatching
+            cacheDir.listFiles()?.forEach { file ->
+                val name = file.name.lowercase()
+                if (file.isFile && (name.endsWith(".pdf") || name.startsWith("pdfbox") || name.startsWith("pdf_temp"))) {
+                    file.delete()
+                }
+            }
         }
     }
 }

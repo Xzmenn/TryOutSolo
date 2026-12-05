@@ -241,7 +241,7 @@ fun PdfUploadModalSheet(
 
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = pdf?.filename ?: "Pilih file PDF materi (maks. 20 MB, 100 hal.)",
+                            text = pdf?.filename ?: "Pilih file PDF materi (maks. 50 MB, 1000 hal.)",
                             style = MaterialTheme.typography.titleSmall
                         )
                         Text(
@@ -282,12 +282,18 @@ fun PdfUploadModalSheet(
                             color = com.example.ui.theme.WarningAmber
                         )
                     }
-                } else if (preCheck.detectedTopic.isNotBlank() && specificTopic.isBlank()) {
-                    Text(
-                        text = "Topik terdeteksi: ${preCheck.detectedTopic}",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary
-                    )
+                } else if (preCheck.detectedTopic.isNotBlank() || preCheck.detectedSubject.isNotBlank()) {
+                    val subjectLabel = preCheck.detectedSubject.takeIf { it.isNotBlank() }
+                        ?.let { "Mapel: $it • " } ?: ""
+                    val topicLabel = preCheck.detectedTopic.takeIf { it.isNotBlank() && specificTopic.isBlank() }
+                        ?.let { "Topik: $it" } ?: ""
+                    if (subjectLabel.isNotBlank() || topicLabel.isNotBlank()) {
+                        Text(
+                            text = "$subjectLabel$topicLabel".trimEnd(' ', '•'),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
                 }
             }
 

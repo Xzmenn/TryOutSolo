@@ -77,7 +77,7 @@ service cloud.firestore {
              ]) &&
              data.userId == userId &&
              data.filename is string && data.filename.size() >= 1 && data.filename.size() <= 255 &&
-             data.pageCount is int && data.pageCount >= 1 && data.pageCount <= 100 &&
+             data.pageCount is int && data.pageCount >= 1 && data.pageCount <= 1000 &&
              isValidMajor(data.major) &&
              data.topic is string && data.topic.size() <= 120 &&
              data.status in ['processing', 'review_ready', 'completed', 'failed'] &&
@@ -109,7 +109,7 @@ service cloud.firestore {
              data.hints is list && data.hints.size() <= 5 &&
              (data.hints.size() == 0 || data.hints[0] is string) &&
              data.sourcePdfName is string && data.sourcePdfName.size() <= 255 &&
-             data.sourcePage is int && data.sourcePage >= 0 && data.sourcePage <= 100 &&
+             data.sourcePage is int && data.sourcePage >= 0 && data.sourcePage <= 1000 &&
              data.topic is string && data.topic.size() >= 1 && data.topic.size() <= 120 &&
              data.cpElement is string && data.cpElement.size() >= 1 && data.cpElement.size() <= 80 &&
              isValidMajor(data.major) &&

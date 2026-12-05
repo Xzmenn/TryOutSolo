@@ -174,7 +174,7 @@ fun OnboardingAndSetupScreen(
                 imageRes = R.drawable.img_onboarding_pdf_1796218928616,
                 badge = "Materi Saya, Soal Saya",
                 title = "Upload PDF Guru Jadi Soal Otomatis",
-                description = "Unggah modul atau catatan PDF (hingga 100 halaman), review hasilnya, lalu simpan ke Bank Soal Pribadi lengkap dengan pembahasan 2 metode."
+                description = "Unggah modul atau catatan PDF (hingga 1000 halaman, maks. 50 MB), review hasilnya, lalu simpan ke Bank Soal Pribadi lengkap dengan pembahasan 2 metode."
             ),
             OnboardingSlide(
                 imageRes = R.drawable.img_onboarding_analytics_1796218929042,

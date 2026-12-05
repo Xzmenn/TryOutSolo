@@ -2,6 +2,7 @@ package com.example.data
 
 import android.content.Context
 import com.example.R
+import com.example.config.AppConfig
 import com.example.model.CpElement
 import com.example.model.DifficultyLevel
 import com.example.model.LeaderboardEntry
@@ -12,6 +13,8 @@ import com.example.model.PracticeMode
 import com.example.model.QuestionItem
 import com.example.model.QuestionType
 import com.example.model.UserProfile
+import com.example.util.PdfHelper
+import com.example.util.SelectedPdfMetadata
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
@@ -37,10 +40,12 @@ import java.util.Locale
 
 class SoloTryOutRepository(
     private val db: FirebaseFirestore,
-    private val auth: FirebaseAuth = Firebase.auth
+    private val auth: FirebaseAuth = Firebase.auth,
+    private val appContext: Context? = null
 ) {
     constructor(context: Context) : this(
-        createConfiguredFirestore(context.applicationContext)
+        db = createConfiguredFirestore(context.applicationContext),
+        appContext = context.applicationContext
     )
 
     companion object {
@@ -120,12 +125,14 @@ class SoloTryOutRepository(
         emitAll(
             db.collection("users").document(userId).collection("pdf_uploads")
                 .orderBy("createdAt", Query.Direction.DESCENDING)
+                .limit(AppConfig.MAX_PDF_HISTORY_STORED.toLong())
                 .snapshots()
                 .map { snapshot ->
+                    // Potong daftar riwayat maksimal 10 item terbaru (FIFO)
                     snapshot.toObjects(
                         PdfUpload::class.java,
                         DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                    )
+                    ).take(AppConfig.MAX_PDF_HISTORY_STORED)
                 }
                 .catch { error ->
                     val fsErr = generateSequence(error) { it.cause }
@@ -328,12 +335,28 @@ class SoloTryOutRepository(
                 return Result.failure(IllegalStateException("Kuota harian 5 PDF tercapai. Coba lagi besok."))
             }
 
+            // Manajemen Penyimpanan FIFO: batas maksimal riwayat di database adalah 10 item.
+            // Jika user mengunggah PDF ke-11, hapus riwayat paling lama terlebih dahulu.
+            val existingUploads = db.collection("users").document(uid)
+                .collection("pdf_uploads")
+                .orderBy("createdAt", Query.Direction.ASCENDING)
+                .get()
+                .await()
+            if (existingUploads.size() >= AppConfig.MAX_PDF_HISTORY_STORED) {
+                val excessCount = existingUploads.size() - (AppConfig.MAX_PDF_HISTORY_STORED - 1)
+                val fifoBatch = db.batch()
+                existingUploads.documents.take(excessCount).forEach { oldestDoc ->
+                    fifoBatch.delete(oldestDoc.reference)
+                }
+                fifoBatch.commit().await()
+            }
+
             val ref = db.collection("users").document(uid).collection("pdf_uploads").document()
             path = ref.path
             val payload = mapOf(
                 "userId" to uid,
                 "filename" to filename.trim().take(255).ifBlank { "Materi.pdf" },
-                "pageCount" to pageCount.coerceIn(1, 100).toLong(),
+                "pageCount" to pageCount.coerceIn(1, AppConfig.MAX_PDF_PAGES).toLong(),
                 "major" to major.name,
                 "topic" to topic.trim().take(120),
                 "status" to "processing",
@@ -349,6 +372,27 @@ class SoloTryOutRepository(
             handleFirestoreError(e, OperationType.CREATE, path)
             Result.failure(e)
         }
+    }
+
+    suspend fun deletePdfUpload(uploadId: String): Result<Unit> {
+        var path = "users/pdf_uploads/$uploadId"
+        return try {
+            val uid = requireUserId()
+            val safeUploadId = validateDocId(uploadId, "upload")
+            val ref = db.collection("users").document(uid).collection("pdf_uploads").document(safeUploadId)
+            path = ref.path
+            ref.delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    fun purgePdfMemoryAndCache(metadata: SelectedPdfMetadata?) {
+        PdfHelper.purgeOriginalPdfData(appContext, metadata)
     }
 
     suspend fun updatePdfUploadStatus(
@@ -379,112 +423,341 @@ class SoloTryOutRepository(
         }
     }
 
-    suspend fun saveReviewedQuestions(
+    /**
+     * Menyelesaikan lifecycle PDF setelah user menyelesaikan latihan:
+     * memastikan status menjadi "completed" ("Selesai") dan menghapus file/cache PDF asli.
+     */
+    suspend fun completePdfUploadAfterPractice(
+        uploadId: String,
+        questionsGenerated: Int
+    ): Result<Unit> {
+        val result = if (uploadId.isNotBlank() && Regex("^[a-zA-Z0-9_\\-]+$").matches(uploadId)) {
+            try {
+                val uid = requireUserId()
+                val ref = db.collection("users").document(uid).collection("pdf_uploads").document(uploadId)
+                val snap = ref.get().await()
+                val currentStatus = snap.getString("status")
+                if (snap.exists() && currentStatus != "completed") {
+                    updatePdfUploadStatus(uploadId, "completed", questionsGenerated)
+                } else {
+                    Result.success(Unit)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Result.failure(e)
+            }
+        } else {
+            Result.success(Unit)
+        }
+        // Hapus sisa data PDF dari cache aplikasi agar storage tetap ringan
+        PdfHelper.purgeOriginalPdfData(appContext, null)
+        return result
+    }
+
+    /**
+     * Menyimpan soal hasil generate AI ke Firestore segera saat status menjadi "review_ready"
+     * agar data soal tetap aman tersimpan meskipun user menutup halaman review.
+     */
+    suspend fun saveGeneratedQuestionsForReview(
         uploadId: String,
         questions: List<QuestionItem>,
         profile: UserProfile?
-    ): Result<List<String>> {
+    ): Result<List<QuestionItem>> {
         var path = "users/questions"
         return try {
             val uid = requireUserId()
+            val safeUploadId = validateDocId(uploadId, "upload")
             val safeQuestions = questions.take(50)
             val col = db.collection("users").document(uid).collection("questions")
             path = col.path
-            val savedIds = mutableListOf<String>()
-            val batch = db.batch()
-            val safeUploadId = uploadId.trim().take(128)
 
+            val existingForUpload = col.whereEqualTo("pdfUploadId", safeUploadId).get().await()
+            val isFirstSaveForUpload = existingForUpload.isEmpty
+
+            val batch = db.batch()
+            existingForUpload.documents.forEach { oldDoc ->
+                batch.delete(oldDoc.reference)
+            }
+
+            val savedItems = mutableListOf<QuestionItem>()
             safeQuestions.forEach { q ->
                 val docRef = col.document()
-                savedIds.add(docRef.id)
                 val normalizedOptions = (q.options + listOf("", "", "", "")).take(4).map { it.trim().ifBlank { "-" } }
                 val normalizedExp = q.explanations.map { it.trim() }.filter { it.isNotBlank() }.take(5)
                     .ifEmpty { listOf("Lihat langkah perhitungan pada materi sumber.") }
+                val normalizedHints = q.hints.map { it.trim() }.filter { it.isNotBlank() }.take(5)
+                val cleanText = safeQuestionText(q.questionText)
+                val cleanAnswer = q.correctAnswer.uppercase().take(1).let { if (it in listOf("A", "B", "C", "D")) it else "A" }
+                val cleanPdfName = q.sourcePdfName.trim().take(255)
+                val cleanPage = q.sourcePage.coerceIn(0L, AppConfig.MAX_PDF_PAGES.toLong())
+                val cleanTopic = q.topic.trim().take(120).ifBlank { "Numerasi PDF" }
+                val cleanCp = q.cpElement.trim().take(80).ifBlank { CpElement.BILANGAN.label }
+                val cleanMajor = Major.fromRaw(q.major).name
+                val cleanGrade = q.grade.coerceIn(10L, 12L)
+                val cleanDiff = DifficultyLevel.fromLabel(q.difficulty).label
+                val cleanType = QuestionType.fromLabel(q.questionType).label
+
                 val payload = mapOf(
                     "userId" to uid,
                     "pdfUploadId" to safeUploadId,
-                    "questionText" to safeQuestionText(q.questionText),
+                    "questionText" to cleanText,
                     "options" to normalizedOptions,
-                    "correctAnswer" to q.correctAnswer.uppercase().take(1).let { if (it in listOf("A", "B", "C", "D")) it else "A" },
+                    "correctAnswer" to cleanAnswer,
                     "explanations" to normalizedExp,
-                    "hints" to q.hints.map { it.trim() }.filter { it.isNotBlank() }.take(5),
-                    "sourcePdfName" to q.sourcePdfName.trim().take(255),
-                    "sourcePage" to q.sourcePage.coerceIn(0L, 100L),
-                    "topic" to q.topic.trim().take(120).ifBlank { "Numerasi PDF" },
-                    "cpElement" to q.cpElement.trim().take(80).ifBlank { CpElement.BILANGAN.label },
-                    "major" to Major.fromRaw(q.major).name,
-                    "grade" to q.grade.coerceIn(10L, 12L),
-                    "difficulty" to DifficultyLevel.fromLabel(q.difficulty).label,
-                    "questionType" to QuestionType.fromLabel(q.questionType).label,
+                    "hints" to normalizedHints,
+                    "sourcePdfName" to cleanPdfName,
+                    "sourcePage" to cleanPage,
+                    "topic" to cleanTopic,
+                    "cpElement" to cleanCp,
+                    "major" to cleanMajor,
+                    "grade" to cleanGrade,
+                    "difficulty" to cleanDiff,
+                    "questionType" to cleanType,
                     "favorite" to q.favorite,
                     "sourceType" to "PDF",
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
                 batch.set(docRef, payload)
+                savedItems.add(
+                    q.copy(
+                        id = docRef.id,
+                        userId = uid,
+                        pdfUploadId = safeUploadId,
+                        questionText = cleanText,
+                        options = normalizedOptions,
+                        correctAnswer = cleanAnswer,
+                        explanations = normalizedExp,
+                        hints = normalizedHints,
+                        sourcePdfName = cleanPdfName,
+                        sourcePage = cleanPage,
+                        topic = cleanTopic,
+                        cpElement = cleanCp,
+                        major = cleanMajor,
+                        grade = cleanGrade,
+                        difficulty = cleanDiff,
+                        questionType = cleanType,
+                        sourceType = "PDF"
+                    )
+                )
             }
 
-            if (safeUploadId.isNotBlank() && Regex("^[a-zA-Z0-9_\\-]+$").matches(safeUploadId)) {
-                val uploadRef = db.collection("users").document(uid).collection("pdf_uploads").document(safeUploadId)
+            val uploadRef = db.collection("users").document(uid).collection("pdf_uploads").document(safeUploadId)
+            batch.update(
+                uploadRef,
+                mapOf(
+                    "status" to "review_ready",
+                    "questionsGenerated" to safeQuestions.size.coerceIn(0, 50).toLong(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+
+            var updatedName = profile?.name ?: "Pelajar SoloTryOut"
+            var activeMajor = Major.fromRaw(profile?.major)
+            var currentStreak = profile?.streakDays ?: 0L
+            var newPoints = profile?.points ?: 0L
+            var badgeSize = profile?.badges?.size?.toLong() ?: 0L
+
+            if (isFirstSaveForUpload) {
+                val userRef = db.collection("users").document(uid)
+                val userSnap = userRef.get().await()
+                val today = todayKey()
+                val currentUploadDate = userSnap.getString("dailyUploadDate") ?: profile?.dailyUploadDate ?: ""
+                val currentDailyUploads = userSnap.getLong("dailyPdfUploads") ?: profile?.dailyPdfUploads ?: 0L
+                val existingDaily = if (currentUploadDate == today) (currentDailyUploads + 1L) else 1L
+                val currentPdfCreated = userSnap.getLong("pdfQuestionsCreatedCount") ?: profile?.pdfQuestionsCreatedCount ?: 0L
+                val newPdfCount = (currentPdfCreated + safeQuestions.size.toLong()).coerceAtMost(100000L)
+                val serverBadges = (userSnap.get("badges") as? List<*>)?.filterIsInstance<String>()
+                    ?: profile?.badges ?: emptyList()
+                val updatedBadges = serverBadges.toMutableSet()
+                if (newPdfCount >= 10L) {
+                    updatedBadges.add("pembuat_soal")
+                }
+                val currentPoints = userSnap.getLong("points") ?: profile?.points ?: 0L
+                newPoints = (currentPoints + (safeQuestions.size * 10L)).coerceAtMost(10000000L)
+                updatedName = (userSnap.getString("name") ?: profile?.name ?: "").trim().ifBlank { "Pelajar SoloTryOut" }
+                activeMajor = Major.fromRaw(userSnap.getString("major") ?: profile?.major)
+                currentStreak = userSnap.getLong("streakDays") ?: profile?.streakDays ?: 0L
+                badgeSize = updatedBadges.size.toLong()
+
                 batch.update(
-                    uploadRef,
+                    userRef,
                     mapOf(
-                        "status" to "completed",
-                        "questionsGenerated" to safeQuestions.size.coerceIn(0, 50).toLong(),
+                        "dailyPdfUploads" to existingDaily.coerceAtMost(50L),
+                        "dailyUploadDate" to today,
+                        "pdfQuestionsCreatedCount" to newPdfCount,
+                        "badges" to updatedBadges.take(20),
+                        "points" to newPoints,
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 )
             }
 
-            // Read latest user profile from Firestore/cache to prevent overwriting points/badges if local state is stale
-            val userRef = db.collection("users").document(uid)
-            val userSnap = userRef.get().await()
-            val today = todayKey()
-            val currentUploadDate = userSnap.getString("dailyUploadDate") ?: profile?.dailyUploadDate ?: ""
-            val currentDailyUploads = userSnap.getLong("dailyPdfUploads") ?: profile?.dailyPdfUploads ?: 0L
-            val existingDaily = if (currentUploadDate == today) (currentDailyUploads + 1L) else 1L
-            val currentPdfCreated = userSnap.getLong("pdfQuestionsCreatedCount") ?: profile?.pdfQuestionsCreatedCount ?: 0L
-            val newPdfCount = (currentPdfCreated + safeQuestions.size.toLong()).coerceAtMost(100000L)
-            val serverBadges = (userSnap.get("badges") as? List<*>)?.filterIsInstance<String>()
-                ?: profile?.badges ?: emptyList()
-            val updatedBadges = serverBadges.toMutableSet()
-            if (newPdfCount >= 10L) {
-                updatedBadges.add("pembuat_soal")
-            }
-            val currentPoints = userSnap.getLong("points") ?: profile?.points ?: 0L
-            val newPoints = (currentPoints + (safeQuestions.size * 10L)).coerceAtMost(10000000L)
-            batch.update(
-                userRef,
-                mapOf(
-                    "dailyPdfUploads" to existingDaily.coerceAtMost(50L),
-                    "dailyUploadDate" to today,
-                    "pdfQuestionsCreatedCount" to newPdfCount,
-                    "badges" to updatedBadges.take(20),
-                    "points" to newPoints,
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            )
-
             batch.commit().await()
 
-            val displayName = (userSnap.getString("name") ?: profile?.name ?: "").trim().ifBlank { "Pelajar SoloTryOut" }
-            val activeMajor = Major.fromRaw(userSnap.getString("major") ?: profile?.major)
-            val currentStreak = userSnap.getLong("streakDays") ?: profile?.streakDays ?: 0L
-            syncLeaderboard(
-                uid = uid,
-                displayName = displayName,
-                major = activeMajor,
-                points = newPoints,
-                streakDays = currentStreak,
-                badgeCount = updatedBadges.size.toLong(),
-                questionsSolved = 0L
-            )
+            if (isFirstSaveForUpload) {
+                syncLeaderboard(
+                    uid = uid,
+                    displayName = updatedName,
+                    major = activeMajor,
+                    points = newPoints,
+                    streakDays = currentStreak,
+                    badgeCount = badgeSize,
+                    questionsSolved = 0L
+                )
+            }
 
-            Result.success(savedIds)
+            Result.success(savedItems)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Memperbarui perubahan soal saat user meninjau di dialog review,
+     * sambil tetap mempertahankan status "review_ready" hingga user selesai mengerjakan kuis.
+     */
+    suspend fun syncReviewedQuestions(
+        uploadId: String,
+        questions: List<QuestionItem>,
+        removedQuestionIds: Set<String>
+    ): Result<Unit> {
+        var path = "users/questions"
+        return try {
+            val uid = requireUserId()
+            val safeUploadId = validateDocId(uploadId, "upload")
+            val col = db.collection("users").document(uid).collection("questions")
+            path = col.path
+            val batch = db.batch()
+            val safeQuestions = questions.take(50)
+
+            removedQuestionIds
+                .filter { it.isNotBlank() && Regex("^[a-zA-Z0-9_\\-]+$").matches(it) }
+                .forEach { delId ->
+                    batch.delete(col.document(delId))
+                }
+
+            safeQuestions.forEach { q ->
+                val normalizedOptions = (q.options + listOf("", "", "", "")).take(4).map { it.trim().ifBlank { "-" } }
+                val normalizedExp = q.explanations.map { it.trim() }.filter { it.isNotBlank() }.take(5)
+                    .ifEmpty { listOf("Lihat langkah perhitungan pada materi sumber.") }
+                val normalizedHints = q.hints.map { it.trim() }.filter { it.isNotBlank() }.take(5)
+                val cleanText = safeQuestionText(q.questionText)
+                val cleanAnswer = q.correctAnswer.uppercase().take(1).let { if (it in listOf("A", "B", "C", "D")) it else "A" }
+                val cleanTopic = q.topic.trim().take(120).ifBlank { "Numerasi PDF" }
+                val cleanCp = q.cpElement.trim().take(80).ifBlank { CpElement.BILANGAN.label }
+                val cleanDiff = DifficultyLevel.fromLabel(q.difficulty).label
+
+                if (q.id.isNotBlank() && Regex("^[a-zA-Z0-9_\\-]+$").matches(q.id)) {
+                    val docRef = col.document(q.id)
+                    batch.update(
+                        docRef,
+                        mapOf(
+                            "questionText" to cleanText,
+                            "options" to normalizedOptions,
+                            "correctAnswer" to cleanAnswer,
+                            "explanations" to normalizedExp,
+                            "hints" to normalizedHints,
+                            "topic" to cleanTopic,
+                            "cpElement" to cleanCp,
+                            "difficulty" to cleanDiff,
+                            "favorite" to q.favorite,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                } else {
+                    val docRef = col.document()
+                    batch.set(
+                        docRef,
+                        mapOf(
+                            "userId" to uid,
+                            "pdfUploadId" to safeUploadId,
+                            "questionText" to cleanText,
+                            "options" to normalizedOptions,
+                            "correctAnswer" to cleanAnswer,
+                            "explanations" to normalizedExp,
+                            "hints" to normalizedHints,
+                            "sourcePdfName" to q.sourcePdfName.trim().take(255),
+                            "sourcePage" to q.sourcePage.coerceIn(0L, AppConfig.MAX_PDF_PAGES.toLong()),
+                            "topic" to cleanTopic,
+                            "cpElement" to cleanCp,
+                            "major" to Major.fromRaw(q.major).name,
+                            "grade" to q.grade.coerceIn(10L, 12L),
+                            "difficulty" to cleanDiff,
+                            "questionType" to QuestionType.fromLabel(q.questionType).label,
+                            "favorite" to q.favorite,
+                            "sourceType" to "PDF",
+                            "createdAt" to FieldValue.serverTimestamp(),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
+            }
+
+            val uploadRef = db.collection("users").document(uid).collection("pdf_uploads").document(safeUploadId)
+            batch.update(
+                uploadRef,
+                mapOf(
+                    "status" to "review_ready",
+                    "questionsGenerated" to safeQuestions.size.coerceIn(0, 50).toLong(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Mengambil daftar soal tersimpan untuk riwayat PDF berstatus "Siap Review".
+     */
+    suspend fun getQuestionsForPdfUpload(
+        uploadId: String,
+        fallbackFilename: String = "",
+        expectedLimit: Int = 50
+    ): Result<List<QuestionItem>> {
+        var path = "users/questions"
+        return try {
+            val uid = requireUserId()
+            val safeUploadId = validateDocId(uploadId, "upload")
+            val col = db.collection("users").document(uid).collection("questions")
+            path = col.path
+
+            val byUploadSnap = col.whereEqualTo("pdfUploadId", safeUploadId).get().await()
+            val direct = byUploadSnap.toObjects(
+                QuestionItem::class.java,
+                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+            )
+            if (direct.isNotEmpty()) {
+                return Result.success(direct)
+            }
+
+            val cleanName = fallbackFilename.trim()
+            if (cleanName.isNotBlank()) {
+                val byNameSnap = col.whereEqualTo("sourcePdfName", cleanName).get().await()
+                val byName = byNameSnap.toObjects(
+                    QuestionItem::class.java,
+                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                ).take(expectedLimit.coerceIn(1, 50))
+                if (byName.isNotEmpty()) {
+                    return Result.success(byName)
+                }
+            }
+
+            Result.success(emptyList())
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.LIST, path)
             Result.failure(e)
         }
     }
