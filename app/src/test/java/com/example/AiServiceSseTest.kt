@@ -223,35 +223,52 @@ class AiServiceSseTest {
     }
 
     @Test
-    fun `primary OpenRouter model uses deepseek v4_1 flash 1017 with sail-research fp4 and reasoning enabled`() {
+    fun `primary BazaarLink model uses auto free with clean OpenAI-compatible payload`() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val aiService = AiService(context)
 
-        assertEquals("deepseek/deepseek-v4.1-flash-1017", com.example.data.OPENROUTER_MODEL)
-        assertEquals("sail-research/fp4", com.example.data.OPENROUTER_PRIMARY_PROVIDER)
+        assertEquals("auto:free", com.example.data.BAZAARLINK_MODEL)
+        assertEquals("bazaarlink", com.example.data.BAZAARLINK_PRIMARY_PROVIDER)
 
-        val payloadJson = aiService.buildOpenRouterPayload(
-            modelId = com.example.data.OPENROUTER_MODEL,
+        val payloadJson = aiService.buildBazaarLinkPayload(
+            modelId = com.example.data.BAZAARLINK_MODEL,
             systemPrompt = "System prompt",
             userPrompt = "User prompt",
             maxTokens = 512,
             temperature = 0.35,
             useResponseFormat = true,
-            useReasoningConfig = true
+            useReasoningConfig = false
         )
         val root = org.json.JSONObject(payloadJson)
-        assertEquals("deepseek/deepseek-v4.1-flash-1017", root.getString("model"))
+        assertEquals("auto:free", root.getString("model"))
+        assertTrue(!root.has("provider"))
+        assertTrue(!root.has("reasoning"))
+        assertEquals(512, root.getInt("max_tokens"))
+    }
 
-        val reasoningObj = root.getJSONObject("reasoning")
-        assertTrue(reasoningObj.getBoolean("enabled"))
+    @Test
+    fun `resolveBazaarLinkApiKey skips MY_ placeholders and rejects legacy OpenRouter sk-or key`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val aiService = AiService(context)
 
-        val providerObj = root.getJSONObject("provider")
-        val onlyArr = providerObj.getJSONArray("only")
-        assertEquals(1, onlyArr.length())
-        assertEquals("sail-research/fp4", onlyArr.getString(0))
-        assertEquals(false, providerObj.getBoolean("allow_fallbacks"))
+        val resolvedFromAltField = aiService.resolveBazaarLinkApiKey {
+            mapOf(
+                "BAZAARLINK_API_KEY" to "MY_BAZAARLINK_API_KEY",
+                "BAZAARLINK_KEY" to "sk-bl-valid-secret-key",
+                "OPENROUTER_API_KEY" to "sk-or-v1-legacy-key"
+            )
+        }
+        assertTrue(resolvedFromAltField.isSuccess)
+        assertEquals("sk-bl-valid-secret-key", resolvedFromAltField.getOrThrow())
 
-        assertTrue(root.getInt("max_tokens") >= 2048)
+        val onlyLegacyOpenRouter = aiService.resolveBazaarLinkApiKey {
+            mapOf(
+                "BAZAARLINK_API_KEY" to "MY_BAZAARLINK_API_KEY",
+                "OPENROUTER_API_KEY" to "sk-or-v1-legacy-key"
+            )
+        }
+        assertTrue(onlyLegacyOpenRouter.isFailure)
+        assertTrue(onlyLegacyOpenRouter.exceptionOrNull()?.message?.contains("sk-or-") == true)
     }
 
     @Test
@@ -279,8 +296,8 @@ class AiServiceSseTest {
         val firstUserMsg = org.json.JSONObject()
             .put("role", "user")
             .put("content", "How many r's are in strawberry?")
-        val followUpPayload = aiService.buildOpenRouterPayload(
-            modelId = com.example.data.OPENROUTER_MODEL,
+        val followUpPayload = aiService.buildBazaarLinkPayload(
+            modelId = com.example.data.BAZAARLINK_MODEL,
             systemPrompt = "",
             userPrompt = "Are you sure?",
             maxTokens = 2048,
@@ -300,42 +317,16 @@ class AiServiceSseTest {
     }
 
     @Test
-    fun `model registry configures DeepSeek primary and Nemotron fallbacks accurately`() {
-        val context = ApplicationProvider.getApplicationContext<Context>()
-        val aiService = AiService(context)
-
-        val registry = com.example.data.OPENROUTER_MODEL_REGISTRY
-        assertEquals(3, registry.size)
-        assertEquals("deepseek/deepseek-v4.1-flash-1017", registry[0].modelId)
-        assertEquals("sail-research/fp4", registry[0].provider)
+    fun modelRegistryConfiguresFreeModelsAccuratelyForBazaarLink() {
+        val registry = com.example.data.BAZAARLINK_MODEL_REGISTRY
+        assertEquals(1, registry.size)
+        assertEquals("auto:free", registry[0].modelId)
+        assertEquals("bazaarlink", registry[0].provider)
         assertEquals("personality1", registry[0].personality)
+        assertEquals("auto-free", registry[0].key)
         assertTrue(registry[0].enabled)
 
-        assertEquals(
-            listOf(
-                "nvidia/nemotron-3.5-lightning:free",
-                "nvidia/nemotron-3.5-super-vl:free"
-            ),
-            com.example.data.OPENROUTER_FALLBACK_MODELS
-        )
-        assertEquals("openrouter", registry[1].provider)
-        assertEquals("personality2", registry[1].personality)
-        assertEquals("openrouter", registry[2].provider)
-        assertEquals("personality3", registry[2].personality)
-
-        val nemotronPayload = org.json.JSONObject(
-            aiService.buildOpenRouterPayload(
-                modelId = "nvidia/nemotron-3.5-lightning:free",
-                systemPrompt = "System",
-                userPrompt = "Test",
-                maxTokens = 1024,
-                temperature = 0.4,
-                useResponseFormat = false,
-                useReasoningConfig = true
-            )
-        )
-        assertEquals("nvidia/nemotron-3.5-lightning:free", nemotronPayload.getString("model"))
-        assertEquals("latency", nemotronPayload.getJSONObject("provider").getString("sort"))
-        assertTrue(nemotronPayload.getJSONObject("reasoning").getBoolean("enabled"))
+        assertTrue(com.example.data.BAZAARLINK_FALLBACK_MODELS.contains("qwen/qwen3.7-flash:free"))
+        assertTrue(com.example.data.BAZAARLINK_FALLBACK_MODELS.contains("deepseek/deepseek-flash-free:free"))
     }
 }

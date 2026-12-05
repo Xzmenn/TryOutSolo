@@ -28,11 +28,11 @@ import java.io.BufferedReader
 import java.util.concurrent.TimeUnit
 
 private const val TAG = "AiService"
-private const val OPENROUTER_API_URL = "https://openrouter.ai/api/v1/chat/completions"
-internal const val OPENROUTER_MODEL = "deepseek/deepseek-v4.1-flash-1017"
-internal const val OPENROUTER_PRIMARY_PROVIDER = "sail-research/fp4"
+private const val BAZAARLINK_API_URL = "https://api.bazaarlink.ai/v1/chat/completions"
+internal const val BAZAARLINK_MODEL = "auto:free"
+internal const val BAZAARLINK_PRIMARY_PROVIDER = "bazaarlink"
 
-internal data class OpenRouterModelConfig(
+internal data class BazaarLinkModelConfig(
     val key: String,
     val provider: String,
     val modelId: String,
@@ -40,37 +40,26 @@ internal data class OpenRouterModelConfig(
     val enabled: Boolean = true
 )
 
-internal val OPENROUTER_MODEL_REGISTRY = listOf(
-    OpenRouterModelConfig(
-        key = "DeepSeek V4.1 Flash 1017 ",
-        provider = OPENROUTER_PRIMARY_PROVIDER,
-        modelId = OPENROUTER_MODEL,
+internal val BAZAARLINK_MODEL_REGISTRY = listOf(
+    BazaarLinkModelConfig(
+        key = "auto-free",
+        provider = BAZAARLINK_PRIMARY_PROVIDER,
+        modelId = BAZAARLINK_MODEL,
         personality = "personality1",
-        enabled = true
-    ),
-    OpenRouterModelConfig(
-        key = "nemotron_lightning",
-        provider = "openrouter",
-        modelId = "nvidia/nemotron-3.5-lightning:free",
-        personality = "personality2",
-        enabled = true
-    ),
-    OpenRouterModelConfig(
-        key = "nemotron_super_vl",
-        provider = "openrouter",
-        modelId = "nvidia/nemotron-3.5-super-vl:free",
-        personality = "personality3",
         enabled = true
     )
 )
 
-internal val OPENROUTER_FALLBACK_MODELS = OPENROUTER_MODEL_REGISTRY
-    .filter { it.enabled && it.modelId != OPENROUTER_MODEL }
-    .map { it.modelId }
-
-private val MODELS_WITHOUT_JSON_OBJECT_SUPPORT = setOf(
-    "nvidia/nemotron-3.5-lightning:free"
+internal val BAZAARLINK_FALLBACK_MODELS = listOf(
+    "qwen/qwen3.7-flash:free",
+    "deepseek/deepseek-flash-free:free",
+    "nvidia/nemotron-3.5-lightning-free:free"
 )
+
+private val MODELS_REQUIRING_REASONING = setOf(
+    "deepseek/deepseek-flash-free:free"
+)
+private val MODELS_WITHOUT_JSON_OBJECT_SUPPORT = emptySet<String>()
 private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
 
 data class PdfPreCheckResult(
@@ -88,9 +77,9 @@ class AiService(private val appContext: Context) {
 
     private val httpClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
-            .connectTimeout(20, TimeUnit.SECONDS)
-            .readTimeout(60, TimeUnit.SECONDS)
-            .writeTimeout(30, TimeUnit.SECONDS)
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(45, TimeUnit.SECONDS)
+            .writeTimeout(20, TimeUnit.SECONDS)
             // Block HTTP redirects so Authorization Bearer headers can never leak off-origin
             .followRedirects(false)
             .followSslRedirects(false)
@@ -185,7 +174,7 @@ class AiService(private val appContext: Context) {
 
     internal fun extractAssistantText(bodyString: String, jsonMode: Boolean): Result<String> {
         val root = runCatching { JSONObject(bodyString) }.getOrNull()
-            ?: return Result.failure(IllegalStateException("Respons server OpenRouter bukan JSON valid."))
+            ?: return Result.failure(IllegalStateException("Respons server BazaarLink bukan JSON valid."))
 
         val topError = root.optJSONObject("error")?.safeOptString("message").orEmpty()
         if (topError.isNotBlank()) {
@@ -199,7 +188,7 @@ class AiService(private val appContext: Context) {
         }
 
         val message = firstChoice?.optJSONObject("message")
-            ?: return Result.failure(IllegalStateException("OpenRouter tidak mengembalikan pesan jawaban."))
+            ?: return Result.failure(IllegalStateException("BazaarLink tidak mengembalikan pesan jawaban."))
 
         val parsedContent = parseAiResponse(extractContentParts(message))
         if (parsedContent.isNotBlank()) {
@@ -224,7 +213,7 @@ class AiService(private val appContext: Context) {
         }
 
         return Result.failure(
-            IllegalStateException("Model OpenRouter mengembalikan respons kosong atau tidak valid. Silakan coba lagi.")
+            IllegalStateException("Model BazaarLink mengembalikan respons kosong atau tidak valid. Silakan coba lagi.")
         )
     }
 
@@ -353,7 +342,76 @@ class AiService(private val appContext: Context) {
         }.toString()
     }
 
-    internal fun buildOpenRouterPayload(
+    private fun collectBuildConfigStringFields(): Map<String, String> {
+        return runCatching {
+            BuildConfig::class.java.fields
+                .filter { it.type == String::class.java }
+                .mapNotNull { field ->
+                    val value = (field.get(null) as? String)?.trim().orEmpty()
+                    if (value.isNotEmpty()) field.name to value else null
+                }
+                .toMap()
+        }.getOrDefault(emptyMap())
+    }
+
+    internal fun resolveBazaarLinkApiKey(
+        fieldsProvider: () -> Map<String, String> = { collectBuildConfigStringFields() }
+    ): Result<String> {
+        val fields = fieldsProvider()
+        val preferredOrder = listOf(
+            "BAZAARLINK_API_KEY",
+            "BAZAARLINK_KEY",
+            "BAZAARLINK_TOKEN",
+            "DEEPSEEK_API_KEY",
+            "AI_API_KEY",
+            "LLM_API_KEY",
+            "API_KEY"
+        )
+        fun isValidKeyCandidate(value: String?): Boolean {
+            if (value.isNullOrBlank()) return false
+            if (value.startsWith("MY_", ignoreCase = true)) return false
+            return true
+        }
+
+        for (name in preferredOrder) {
+            val candidate = fields[name]
+            if (isValidKeyCandidate(candidate) && !candidate!!.startsWith("sk-or-", ignoreCase = true)) {
+                return Result.success(candidate.trim())
+            }
+        }
+
+        val excludedPrefixes = setOf("APPLICATION_ID", "BUILD_TYPE", "VERSION_NAME")
+        val dynamicMatch = fields.entries.firstOrNull { (name, value) ->
+            name !in excludedPrefixes &&
+                name != "OPENROUTER_API_KEY" &&
+                (name.contains("KEY", ignoreCase = true) || name.contains("TOKEN", ignoreCase = true)) &&
+                !name.contains("FIREBASE", ignoreCase = true) &&
+                !name.contains("GOOGLE", ignoreCase = true) &&
+                isValidKeyCandidate(value) &&
+                !value.startsWith("sk-or-", ignoreCase = true)
+        }?.value
+        if (!dynamicMatch.isNullOrBlank()) {
+            return Result.success(dynamicMatch.trim())
+        }
+
+        val legacyOpenRouter = fields["OPENROUTER_API_KEY"]
+        if (isValidKeyCandidate(legacyOpenRouter)) {
+            if (legacyOpenRouter!!.startsWith("sk-or-", ignoreCase = true)) {
+                return Result.failure(
+                    IllegalStateException(
+                        "Secret BAZAARLINK_API_KEY belum diisi (terdeteksi kunci lama OpenRouter 'sk-or-...'). Tambahkan secret BAZAARLINK_API_KEY dengan API key BazaarLink di panel Secrets AI Studio."
+                    )
+                )
+            }
+            return Result.success(legacyOpenRouter.trim())
+        }
+
+        return Result.failure(
+            IllegalStateException("BAZAARLINK_API_KEY belum diatur di panel Secrets AI Studio.")
+        )
+    }
+
+    internal fun buildBazaarLinkPayload(
         modelId: String,
         systemPrompt: String,
         userPrompt: String,
@@ -364,11 +422,12 @@ class AiService(private val appContext: Context) {
         conversationMessages: List<JSONObject> = emptyList(),
         stream: Boolean = true
     ): String {
-        val modelConfig = OPENROUTER_MODEL_REGISTRY.firstOrNull { it.modelId == modelId }
+        val modelConfig = BAZAARLINK_MODEL_REGISTRY.firstOrNull { it.modelId == modelId }
         val pinnedProvider = modelConfig?.provider?.takeIf {
-            it.isNotBlank() && !it.equals("openrouter", ignoreCase = true)
+            it.isNotBlank() &&
+                !it.equals("openrouter", ignoreCase = true) &&
+                !it.equals("bazaarlink", ignoreCase = true)
         }
-        val isPrimaryDeepSeek = (modelId == OPENROUTER_MODEL)
         val effectiveMaxTokens = if (useReasoningConfig) {
             maxTokens.coerceAtLeast(2048)
         } else {
@@ -386,22 +445,12 @@ class AiService(private val appContext: Context) {
                         put("allow_fallbacks", false)
                     }
                 )
-            } else {
-                put(
-                    "provider",
-                    JSONObject().apply {
-                        put("sort", "latency")
-                    }
-                )
             }
             if (useReasoningConfig) {
                 put(
                     "reasoning",
                     JSONObject().apply {
                         put("enabled", true)
-                        if (!isPrimaryDeepSeek) {
-                            put("exclude", true)
-                        }
                     }
                 )
             }
@@ -442,68 +491,66 @@ class AiService(private val appContext: Context) {
         }.toString()
     }
 
-    private suspend fun callOpenRouter(
+    private suspend fun callBazaarLink(
         systemPrompt: String,
         userPrompt: String,
         jsonMode: Boolean,
-        maxTokens: Int = 4096,
+        maxTokens: Int = 3072,
         temperature: Double = 0.4,
-        timeoutMs: Long = 60_000L
+        timeoutMs: Long = 80_000L,
+        perAttemptTimeoutMs: Long = 35_000L
     ): Result<String> {
-        return callOpenRouterWithFallback(
+        return callBazaarLinkWithFallback(
             systemPrompt = systemPrompt,
             userPrompt = userPrompt,
             jsonMode = jsonMode,
             maxTokens = maxTokens,
             temperature = temperature,
-            timeoutMs = timeoutMs
+            timeoutMs = timeoutMs,
+            perAttemptTimeoutMs = perAttemptTimeoutMs
         ) { it }
     }
 
-    private suspend fun <T> callOpenRouterWithFallback(
+    private suspend fun <T> callBazaarLinkWithFallback(
         systemPrompt: String,
         userPrompt: String,
         jsonMode: Boolean,
-        maxTokens: Int = 4096,
+        maxTokens: Int = 3072,
         temperature: Double = 0.4,
-        timeoutMs: Long = 75_000L,
+        timeoutMs: Long = 95_000L,
+        perAttemptTimeoutMs: Long = 45_000L,
         transform: (String) -> T
     ): Result<T> {
-        val apiKey = BuildConfig.OPENROUTER_API_KEY.trim()
-        if (apiKey.isBlank() || apiKey == "MY_OPENROUTER_API_KEY") {
-            return Result.failure(
-                IllegalStateException("OPENROUTER_API_KEY belum diatur di panel Secrets AI Studio.")
-            )
+        val apiKey = resolveBazaarLinkApiKey().getOrElse { err ->
+            return Result.failure(err)
         }
 
         return try {
-            withTimeout(timeoutMs) {
-                requestMutex.withLock {
+            requestMutex.withLock {
+                withTimeout(timeoutMs) {
                     withContext(Dispatchers.IO) {
                         data class HttpCallResult(val code: Int, val body: String, val retryAfterMs: Long)
 
-                        suspend fun executeRequest(payloadJson: String, useCache: Boolean): HttpCallResult {
+                        val attemptClient = httpClient.newBuilder()
+                            .callTimeout(perAttemptTimeoutMs, TimeUnit.MILLISECONDS)
+                            .build()
+
+                        suspend fun executeRequest(payloadJson: String): HttpCallResult {
                             val now = System.currentTimeMillis()
                             val elapsed = now - lastRequestAtMs
-                            if (lastRequestAtMs > 0L && elapsed < 650L) {
-                                delay(650L - elapsed)
+                            if (lastRequestAtMs > 0L && elapsed < 500L) {
+                                delay(500L - elapsed)
                             }
                             lastRequestAtMs = System.currentTimeMillis()
 
-                            val builder = Request.Builder()
-                                .url(OPENROUTER_API_URL)
+                            val request = Request.Builder()
+                                .url(BAZAARLINK_API_URL)
                                 .addHeader("Authorization", "Bearer $apiKey")
                                 .addHeader("Content-Type", "application/json")
-                                .addHeader("HTTP-Referer", "https://solotryout.app")
-                                .addHeader("X-Title", "SoloTryOut")
-                            if (useCache) {
-                                builder.addHeader("X-OpenRouter-Cache", "true")
-                            }
-                            val request = builder
                                 .post(payloadJson.toRequestBody(JSON_MEDIA_TYPE))
                                 .build()
 
-                            httpClient.newCall(request).execute().use { response ->
+                            attemptClient.newCall(request).execute().use { response ->
                                 val retryAfterSec = response.header("Retry-After")?.toLongOrNull() ?: 0L
                                 val retryAfterMs = (retryAfterSec * 1000L).coerceIn(0L, 4_000L)
                                 val body = response.body
@@ -516,64 +563,102 @@ class AiService(private val appContext: Context) {
                             }
                         }
 
-                        val candidateModels = OPENROUTER_MODEL_REGISTRY
-                            .filter { it.enabled }
-                            .map { it.modelId }
-                            .ifEmpty { listOf(OPENROUTER_MODEL) + OPENROUTER_FALLBACK_MODELS }
+                        val candidateQueue = ArrayDeque<String>().apply {
+                            addAll(
+                                BAZAARLINK_MODEL_REGISTRY
+                                    .filter { it.enabled }
+                                    .map { it.modelId }
+                                    .ifEmpty { listOf(BAZAARLINK_MODEL) }
+                            )
+                            BAZAARLINK_FALLBACK_MODELS.forEach { fallback ->
+                                if (fallback !in this) {
+                                    add(fallback)
+                                }
+                            }
+                        }
+                        val attemptedModels = mutableSetOf<String>()
                         var sawInsufficientCredits402 = false
                         var sawRateLimit429 = false
                         var lastFailure: Throwable = IllegalStateException(
-                            "Gagal mendapatkan respons valid dari OpenRouter."
+                            "Gagal mendapatkan respons valid dari BazaarLink."
                         )
 
-                        for ((index, modelId) in candidateModels.withIndex()) {
-                            val initialResponseFormat = jsonMode && modelId !in MODELS_WITHOUT_JSON_OBJECT_SUPPORT
-                            var res = executeRequest(
-                                payloadJson = buildOpenRouterPayload(
-                                    modelId = modelId,
-                                    systemPrompt = systemPrompt,
-                                    userPrompt = userPrompt,
-                                    maxTokens = maxTokens,
-                                    temperature = temperature,
-                                    useResponseFormat = initialResponseFormat,
-                                    useReasoningConfig = true
-                                ),
-                                useCache = (index == 0)
-                            )
+                        var attemptIndex = 0
+                        while (candidateQueue.isNotEmpty()) {
+                            val modelId = candidateQueue.removeFirst()
+                            if (!attemptedModels.add(modelId)) continue
 
-                            // If primary model hit transient 429, pause briefly and retry once before falling back
-                            if (res.code == 429 && index == 0) {
-                                val waitMs = if (res.retryAfterMs > 0L) res.retryAfterMs else 1_500L
-                                delay(waitMs)
-                                res = executeRequest(
-                                    payloadJson = buildOpenRouterPayload(
+                            val currentIndex = attemptIndex++
+                            val initialResponseFormat = jsonMode && modelId !in MODELS_WITHOUT_JSON_OBJECT_SUPPORT
+                            val useReasoning = modelId in MODELS_REQUIRING_REASONING
+
+                            var res = try {
+                                executeRequest(
+                                    payloadJson = buildBazaarLinkPayload(
                                         modelId = modelId,
                                         systemPrompt = systemPrompt,
                                         userPrompt = userPrompt,
                                         maxTokens = maxTokens,
                                         temperature = temperature,
                                         useResponseFormat = initialResponseFormat,
-                                        useReasoningConfig = true
-                                    ),
-                                    useCache = false
+                                        useReasoningConfig = useReasoning
+                                    )
                                 )
+                            } catch (e: java.io.InterruptedIOException) {
+                                Log.w(TAG, "Model $modelId timed out after ${perAttemptTimeoutMs}ms; trying next free model")
+                                lastFailure = IllegalStateException(
+                                    "Waktu proses model $modelId habis. Mencoba model gratis lain gagal."
+                                )
+                                continue
                             }
 
-                            // Retry without response_format if rejected (HTTP 400); keep reasoning enabled on primary DeepSeek
-                            if (res.code == 400) {
-                                delay(350L)
-                                res = executeRequest(
-                                    payloadJson = buildOpenRouterPayload(
-                                        modelId = modelId,
-                                        systemPrompt = systemPrompt,
-                                        userPrompt = userPrompt,
-                                        maxTokens = maxTokens,
-                                        temperature = temperature,
-                                        useResponseFormat = false,
-                                        useReasoningConfig = (modelId == OPENROUTER_MODEL)
-                                    ),
-                                    useCache = false
-                                )
+                            // If primary model hit transient 429, pause briefly and retry once before falling back
+                            if (res.code == 429 && currentIndex == 0) {
+                                val waitMs = if (res.retryAfterMs > 0L) res.retryAfterMs else 1_200L
+                                delay(waitMs)
+                                res = try {
+                                    executeRequest(
+                                        payloadJson = buildBazaarLinkPayload(
+                                            modelId = modelId,
+                                            systemPrompt = systemPrompt,
+                                            userPrompt = userPrompt,
+                                            maxTokens = maxTokens,
+                                            temperature = temperature,
+                                            useResponseFormat = initialResponseFormat,
+                                            useReasoningConfig = useReasoning
+                                        )
+                                    )
+                                } catch (e: java.io.InterruptedIOException) {
+                                    Log.w(TAG, "Model $modelId retry timed out; trying next free model")
+                                    lastFailure = IllegalStateException(
+                                        "Waktu proses BazaarLink habis. Coba lagi atau kurangi jumlah soal."
+                                    )
+                                    continue
+                                }
+                            }
+
+                            // Retry without response_format & reasoning if server rejected optional params (HTTP 400/422)
+                            if (res.code == 400 || res.code == 422) {
+                                delay(250L)
+                                res = try {
+                                    executeRequest(
+                                        payloadJson = buildBazaarLinkPayload(
+                                            modelId = modelId,
+                                            systemPrompt = systemPrompt,
+                                            userPrompt = userPrompt,
+                                            maxTokens = maxTokens,
+                                            temperature = temperature,
+                                            useResponseFormat = false,
+                                            useReasoningConfig = false
+                                        )
+                                    )
+                                } catch (e: java.io.InterruptedIOException) {
+                                    Log.w(TAG, "Model $modelId fallback-params retry timed out; trying next free model")
+                                    lastFailure = IllegalStateException(
+                                        "Waktu proses BazaarLink habis. Coba lagi atau kurangi jumlah soal."
+                                    )
+                                    continue
+                                }
                             }
 
                             val code = res.code
@@ -581,14 +666,16 @@ class AiService(private val appContext: Context) {
 
                             if (code == 401) {
                                 return@withContext Result.failure(
-                                    IllegalStateException("API Key OpenRouter tidak valid atau belum aktif.")
+                                    IllegalStateException("API Key BazaarLink tidak valid atau belum aktif.")
                                 )
                             }
 
                             if (code == 402) {
                                 sawInsufficientCredits402 = true
-                                Log.w(TAG, "Model $modelId returned HTTP 402; trying fallback model")
-                                lastFailure = IllegalStateException("Saldo atau kuota API OpenRouter tidak mencukupi.")
+                                Log.w(TAG, "Model $modelId returned HTTP 402; trying next free model")
+                                lastFailure = IllegalStateException(
+                                    "Saldo atau kuota API BazaarLink untuk $modelId tidak mencukupi (402)."
+                                )
                                 continue
                             }
 
@@ -598,19 +685,15 @@ class AiService(private val appContext: Context) {
                                 }.getOrNull().orEmpty()
                                 if (code == 429) {
                                     sawRateLimit429 = true
-                                    val waitMs = if (res.retryAfterMs > 0L) res.retryAfterMs else 1_200L
-                                    if (index < candidateModels.lastIndex) {
+                                    val waitMs = if (res.retryAfterMs > 0L) res.retryAfterMs else 1_000L
+                                    if (candidateQueue.isNotEmpty()) {
                                         delay(waitMs)
                                     }
                                 }
                                 val friendlyError = when (code) {
-                                    429 -> if (sawInsufficientCredits402) {
-                                        "Saldo OpenRouter untuk $OPENROUTER_MODEL habis (402) dan jalur gratis sedang padat (429). Isi saldo atau tunggu 15 detik."
-                                    } else {
-                                        "Server penyedia OpenRouter sedang padat/rate-limit (429). Tunggu 10-20 detik lalu coba lagi."
-                                    }
+                                    429 -> "Server gratis BazaarLink sedang padat/rate-limit (429). Tunggu 10-20 detik lalu coba lagi."
                                     in 300..399 -> "Permintaan dialihkan secara tidak terduga oleh jaringan."
-                                    else -> apiMsg.ifBlank { "Kesalahan server OpenRouter (HTTP $code)." }
+                                    else -> apiMsg.ifBlank { "Kesalahan server BazaarLink (HTTP $code)." }
                                 }
                                 Log.w(TAG, "Model $modelId failed with HTTP $code: $friendlyError")
                                 lastFailure = IllegalStateException(friendlyError)
@@ -640,7 +723,7 @@ class AiService(private val appContext: Context) {
                         if (sawInsufficientCredits402 && sawRateLimit429) {
                             Result.failure(
                                 IllegalStateException(
-                                    "Saldo OpenRouter untuk $OPENROUTER_MODEL habis (402) dan model cadangan gratis sedang padat (429). Isi saldo atau tunggu 15 detik lalu coba lagi."
+                                    "Server gratis BazaarLink sedang padat (429). Tunggu 10-15 detik lalu coba lagi."
                                 )
                             )
                         } else {
@@ -650,17 +733,17 @@ class AiService(private val appContext: Context) {
                 }
             }
         } catch (e: TimeoutCancellationException) {
-            Log.e(TAG, "OpenRouter call timed out after ${timeoutMs}ms")
+            Log.e(TAG, "BazaarLink call timed out after ${timeoutMs}ms")
             Result.failure(
-                IllegalStateException("Waktu proses OpenRouter habis. Coba lagi atau kurangi jumlah soal.")
+                IllegalStateException("Waktu proses BazaarLink habis. Coba lagi atau kurangi jumlah soal.")
             )
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Log.e(TAG, "callOpenRouter failed: ${e.javaClass.simpleName}")
+            Log.e(TAG, "callBazaarLink failed: ${e.javaClass.simpleName} - ${e.message}")
             Result.failure(
                 IllegalStateException(
-                    "Gagal menghubungi layanan OpenRouter. Periksa koneksi internet Anda.",
+                    "Gagal menghubungi layanan BazaarLink (${e.localizedMessage ?: e.javaClass.simpleName}). Periksa koneksi internet Anda.",
                     e
                 )
             )
@@ -851,7 +934,7 @@ class AiService(private val appContext: Context) {
         pdfBytes: ByteArray,
         filename: String
     ): Result<PdfPreCheckResult> {
-        // Lakukan pra-cek cepat secara lokal agar tidak menghabiskan kuota RPM OpenRouter
+        // Lakukan pra-cek cepat secara lokal agar tidak menghabiskan kuota RPM BazaarLink
         // sebelum user benar-benar menekan tombol Generate Soal.
         val extractedText = PdfHelper.extractTextFromPdf(
             context = appContext,
@@ -967,17 +1050,18 @@ class AiService(private val appContext: Context) {
             </pdf_content>
         """.trimIndent()
 
-        return callOpenRouterWithFallback(
+        return callBazaarLinkWithFallback(
             systemPrompt = systemPrompt,
             userPrompt = userPrompt,
             jsonMode = true,
-            maxTokens = 6144,
+            maxTokens = 4096,
             temperature = 0.35,
-            timeoutMs = 90_000L
+            timeoutMs = 135_000L,
+            perAttemptTimeoutMs = 55_000L
         ) { raw ->
             val jsonStr = extractJsonObjectString(raw)
             if (jsonStr.isBlank()) {
-                throw IllegalStateException("OpenRouter tidak mengembalikan soal yang valid dari PDF ini.")
+                throw IllegalStateException("BazaarLink tidak mengembalikan soal yang valid dari PDF ini.")
             }
             val parsed = parseQuestionsJson(
                 jsonString = jsonStr,
@@ -985,7 +1069,7 @@ class AiService(private val appContext: Context) {
                 config = config
             )
             if (parsed.isEmpty()) {
-                throw IllegalStateException("OpenRouter tidak mengembalikan soal yang valid dari PDF ini.")
+                throw IllegalStateException("BazaarLink tidak mengembalikan soal yang valid dari PDF ini.")
             }
             parsed
         }
@@ -1040,17 +1124,18 @@ class AiService(private val appContext: Context) {
             specificTopic = focusTopics
         )
 
-        return callOpenRouterWithFallback(
+        return callBazaarLinkWithFallback(
             systemPrompt = systemPrompt,
             userPrompt = userPrompt,
             jsonMode = true,
-            maxTokens = 6144,
+            maxTokens = 3072,
             temperature = 0.4,
-            timeoutMs = 80_000L
+            timeoutMs = 110_000L,
+            perAttemptTimeoutMs = 45_000L
         ) { raw ->
             val jsonStr = extractJsonObjectString(raw)
             if (jsonStr.isBlank()) {
-                throw IllegalStateException("OpenRouter tidak mengembalikan soal adaptif yang valid.")
+                throw IllegalStateException("BazaarLink tidak mengembalikan soal adaptif yang valid.")
             }
             val parsed = parseQuestionsJson(
                 jsonString = jsonStr,
@@ -1058,7 +1143,7 @@ class AiService(private val appContext: Context) {
                 config = config
             ).map { it.copy(sourceType = "BAWAAN", sourcePage = 0L) }
             if (parsed.isEmpty()) {
-                throw IllegalStateException("OpenRouter tidak mengembalikan soal adaptif yang valid.")
+                throw IllegalStateException("BazaarLink tidak mengembalikan soal adaptif yang valid.")
             }
             parsed
         }
@@ -1090,13 +1175,14 @@ class AiService(private val appContext: Context) {
             Soal: ${sanitizePromptInput(question.questionText, 1200)}
         """.trimIndent()
 
-        return callOpenRouter(
+        return callBazaarLink(
             systemPrompt = systemPrompt,
             userPrompt = userPrompt,
             jsonMode = false,
-            maxTokens = 2048,
+            maxTokens = 640,
             temperature = 0.4,
-            timeoutMs = 35_000L
+            timeoutMs = 60_000L,
+            perAttemptTimeoutMs = 25_000L
         ).mapCatching { hint ->
             val cleaned = parseAiResponse(hint)
             if (cleaned.isBlank()) throw IllegalStateException("Petunjuk kosong.")
@@ -1119,13 +1205,14 @@ class AiService(private val appContext: Context) {
             Berikan micro-feedback super singkat (1-2 kalimat) berbahasa Indonesia yang memotivasi dan menyoroti konsep intinya.
         """.trimIndent()
 
-        return callOpenRouter(
+        return callBazaarLink(
             systemPrompt = systemPrompt,
             userPrompt = userPrompt,
             jsonMode = false,
-            maxTokens = 2048,
+            maxTokens = 640,
             temperature = 0.5,
-            timeoutMs = 30_000L
+            timeoutMs = 60_000L,
+            perAttemptTimeoutMs = 25_000L
         ).map { text ->
             parseAiResponse(text).ifBlank {
                 if (isCorrect) "Tepat! Konsep perhitunganmu sudah akurat."
@@ -1156,13 +1243,14 @@ class AiService(private val appContext: Context) {
             </user_query>
         """.trimIndent()
 
-        return callOpenRouter(
+        return callBazaarLink(
             systemPrompt = systemPrompt,
             userPrompt = userPrompt,
             jsonMode = false,
-            maxTokens = 2500,
+            maxTokens = 1800,
             temperature = 0.3,
-            timeoutMs = 45_000L
+            timeoutMs = 80_000L,
+            perAttemptTimeoutMs = 35_000L
         ).map { answer ->
             val cleanAnswer = parseAiResponse(answer)
             GroundedExamInfo(

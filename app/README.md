@@ -1,60 +1,102 @@
-# SoloTryOut v2.3
+# SoloTryOut
 
-**SoloTryOut** adalah aplikasi Android berbasis Kotlin dan Jetpack Compose yang dirancang khusus untuk latihan soal numerasi SMA/SMK sesuai dengan Capaian Pembelajaran Kurikulum Merdeka (Kemendikdasmen) dengan integrasi AI OpenRouter dan Firebase Firestore / Auth.
+**SoloTryOut** — *Latihan Mandiri, Hasil Maksimal.*
 
----
-
-## 🚀 Fitur Utama
-
-1. **AI Pembuat Soal & Pembahasan dari PDF**
-   - Upload dokumen materi PDF (mendukung file besar hingga 50MB dan 1000 halaman).
-   - Pra-cek numerasi lokal secara efisien tanpa boros kuota RPM.
-   - Pembuatan soal pilihan ganda (4 opsi) lengkap dengan petunjuk bertingkat (*hints*) dan pembahasan (*explanations*) multi-metode.
-
-2. **Integrasi OpenRouter Multi-Model & Routing Provider**
-   - Menggunakan model utama **DeepSeek V4.1 Flash 1017** dengan pinning provider khusus `sail-research/fp4` (`reasoning: { enabled: true }`) untuk penalaran kuantitatif tingkat lanjut.
-   - Model cadangan (*fallbacks*):
-     - **NVIDIA Nemotron-3.5 Lightning Free** (`nvidia/nemotron-3.5-lightning:free`)
-     - **NVIDIA Nemotron-3.5 Super VL Free** (`nvidia/nemotron-3.5-super-vl:free`)
-
-3. **Manajemen Riwayat Upload PDF & FIFO Storage**
-   - Batas maksimal riwayat tersimpan sebanyak **10 item** dengan mekanisme FIFO otomatis (riwayat terlama digantikan unggahan terbaru).
-   - Tampilan default 5 riwayat teratas dengan tombol Expand (ikon V) animasi halus untuk melihat sisa riwayat.
-   - Fitur *Swipe-to-Delete* dengan dialog konfirmasi dan ikon tempat sampah merah.
-   - File PDF asli dibersihkan dari storage setelah soal masuk ke bank soal untuk optimasi penyimpanan.
-
-4. **Siklus Hidup Status Riwayat & Sesi Review**
-   - Status terperinci: `Proses` -> `Siap Review` -> `Selesai` / `Gagal`.
-   - Data soal berstatus `Siap Review` tetap tersimpan dan dapat dikerjakan ulang kapan saja meskipun aplikasi ditutup.
-   - Status otomatis berubah menjadi `Selesai` setelah kuis diselesaikan dan disimpan ke Bank Soal.
-
-5. **Latihan Kilat, Petunjuk Bertingkat, & Rekomendasi Adaptif**
-   - Umpan balik kilat 1-2 kalimat untuk setiap jawaban.
-   - Petunjuk konseptual bertingkat tanpa membocorkan jawaban akhir.
-   - Rekomendasi latihan adaptif berdasarkan topik kelemahan siswa.
-
-6. **Autentikasi & Penyimpanan Cloud**
-   - Google Sign-In aman menggunakan Jetpack Credential Manager.
-   - Sinkronisasi data dan bank soal menggunakan Firebase Firestore dengan aturan keamanan tanpa-kepercayaan (*zero-trust security rules*).
+**SoloTryOut** adalah aplikasi Android berbasis **Kotlin** dan **Jetpack Compose (Material Design 3)** untuk latihan numerasi dan penalaran kuantitatif adaptif bagi siswa **SMA** dan **SMK** (**RPL**, **TKJ**, **DKV**, dan **Produksi Film**) sesuai **Capaian Pembelajaran Matematika Kemendikdasmen (Fase E & F)**, dengan dukungan pembuatan soal otomatis dari PDF melalui **BazaarLink AI** serta sinkronisasi cloud menggunakan **Firebase Firestore** dan **Firebase Authentication**.
 
 ---
 
-## 🛠️ Struktur Teknologi
+## Fitur Utama
 
-- **Bahasa**: Kotlin
-- **UI Framework**: Jetpack Compose & Material Design 3 (M3)
-- **Arsitektur**: MVVM dengan Kotlin Coroutines & Flow
-- **AI Backend**: OpenRouter API (`Chat Completions` dengan SSE streaming & `reasoning_details`)
-- **Database & Auth**: Firebase Firestore & Firebase Authentication (Credential Manager)
-- **Testing**: JUnit & Robolectric for Local JVM Testing
+1. **Generator Soal & Pembahasan dari PDF (AI)**
+   - Mendukung unggah dokumen PDF hingga **50 MB** dan **1.000 halaman** menggunakan `PdfBox-Android` dengan batas kuota harian (`5` unggahan/hari).
+   - Pra-cek konten numerasi dan deteksi mata pelajaran secara lokal sebelum memanggil API agar hemat kuota.
+   - Menghasilkan soal pilihan ganda (4 opsi) lengkap dengan **3 petunjuk bertingkat** (*hints*), **pembahasan multi-metode** (*explanations*), nomor halaman sumber (`sourcePage`), topik, dan elemen Capaian Pembelajaran (*Bilangan*, *Aljabar & Fungsi*, *Geometri & Pengukuran*, *Analisis Data & Peluang*).
+
+2. **Integrasi BazaarLink AI (100% Free-Tier Multi-Model & Fallback)**
+   - Endpoint: `https://api.bazaarlink.ai/v1/chat/completions` (OpenAI-compatible dengan SSE streaming & pemisahan tag `<thought>`/`<answer>` agar proses berpikir internal tidak bocor ke UI).
+   - Model utama: **`auto:free`** untuk respons cepat tanpa biaya kredit.
+   - Model cadangan otomatis (*fallback* berurutan):
+     1. `qwen/qwen3.7-flash:free`
+     2. `deepseek/deepseek-flash-free:free` (dengan konfigurasi `reasoning: { enabled: true }` khusus model ini)
+     3. `nvidia/nemotron-3.5-lightning-free:free`
+   - Dilengkapi batas timeout per-model (`perAttemptTimeoutMs` via OkHttp `callTimeout`), sehingga apabila satu model gratis melambat atau kehabisan kuota, permintaan otomatis beralih ke model cadangan berikutnya tanpa langsung gagal.
+
+3. **Empat Mode Latihan & Tutor Adaptif**
+   - **Fokus Topik (`FOKUS`)**: latihan mendalam per topik & elemen CP sesuai jurusan/kelas (10, 11, 12).
+   - **Simulasi (`SIMULASI`)**: latihan try-out berwaktu untuk membiasakan ritme ujian.
+   - **Latihan Kilat (`KILAT`)**: kuis cepat 5 soal dengan *micro-feedback* AI 1–2 kalimat setiap menjawab.
+   - **PDF Saya (`PDF_SAYA`)**: latihan langsung dari soal hasil ekstraksi PDF pengguna.
+   - **Rekomendasi Soal Adaptif & Info TKA/SNBT**: menyusun 3 soal target topik terlemah siswa serta rangkuman persiapan TKA/SNBT & CP Kemendikdasmen.
+
+4. **Manajemen Riwayat Upload PDF & Bank Soal Pribadi**
+   - Penyimpanan riwayat unggahan PDF berbasis **FIFO maksimal 10 item** (menampilkan 5 item teratas di dasbor dengan tombol *Expand*), dukungan *swipe-to-delete*, dan siklus status `processing` → `review_ready` → `completed` / `failed`.
+   - File PDF sementara di perangkat langsung dibersihkan dengan penimpaan byte nol setelah ekstraksi selesai.
+   - **Bank Soal Pribadi** mendukung filter, penanda soal favorit, pembuatan sesi kuis ulang, dan **ekspor ke file PDF** melalui `PdfExporter` (`FileProvider`).
+
+5. **Peta Materi, Analitik, & Papan Peringkat**
+   - **Peta Materi**: melacak penguasaan setiap topik Kurikulum Merdeka per jurusan & kelas.
+   - **Analitik & Leaderboard**: menampilkan poin XP, *streak* harian, lencana pencapaian, akurasi per elemen CP, serta papan peringkat publik non-PII.
+   - **Navigasi Adaptif**: `NavigationBar` dengan animasi sembunyi otomatis saat gulir untuk layar ponsel dan `NavigationRail` untuk layar lebar (`>= 600.dp`).
+
+6. **Keamanan & Enkripsi Berlapis**
+   - **Autentikasi**: Google Sign-In melalui **Jetpack Credential Manager** (`GetSignInWithGoogleOption`) yang terhubung ke Firebase Auth.
+   - **Zero-Trust Firestore Rules**: pengguna hanya dapat membaca/menulis data miliknya sendiri pada `/users/{userId}/...`, sedangkan papan peringkat `/leaderboard/{userId}` hanya menyimpan data non-PII.
+   - **Enkripsi Sesi Lokal (`AES-GCM`)**: `KeyLoader`, `CryptoManager`, dan `SecureLocalStore` memisahkan master key 256-bit di luar folder internal aplikasi sebelum menyimpan snapshot sesi lokal.
 
 ---
 
-## ⚙️ Konfigurasi & Build
+## Arsitektur & Struktur Proyek
 
-1. Pastikan variabel `OPENROUTER_API_KEY` diatur melalui panel **Secrets** di AI Studio (atau `.env.example`).
-2. Jalankan build atau unit test dengan Gradle:
+```text
+app/src/main/java/com/example/
+├── MainActivity.kt                  # Entry point, master key gate, adaptive scaffold & tab routing
+├── config/
+│   └── AppConfig.kt                 # Konstanta non-sensitif (limit PDF, durasi animasi, URL resmi)
+├── data/
+│   ├── AiService.kt                 # Klien BazaarLink AI (SSE parser, JSON extractor, multi-model fallback)
+│   ├── CurriculumCatalog.kt         # Katalog topik CP Matematika SMA & SMK (RPL, TKJ, DKV, Produksi Film)
+│   ├── FirestoreErrorHandler.kt     # Pemetaan error Firestore ke pesan ramah pengguna
+│   └── SoloTryOutRepository.kt      # Operasi CRUD & listener real-time Firebase Firestore
+├── model/
+│   └── Models.kt                    # Model domain (UserProfile, PdfUpload, QuestionItem, PracticeAttempt, dll.)
+├── secure/
+│   ├── CryptoManager.kt             # Enkripsi/dekripsi lokal AES-GCM
+│   ├── KeyLoader.kt                 # Provisioning & pemuatan master key 256-bit eksternal
+│   └── SecureLocalStore.kt          # Penyimpanan snapshot sesi terenkripsi
+├── ui/
+│   ├── analytics/                   # Layar analitik & papan peringkat
+│   ├── auth/                        # Layar masuk Google (Credential Manager)
+│   ├── bank/                        # Bank Soal Pribadi & aksi ekspor PDF
+│   ├── curriculum/                  # Peta Materi Kurikulum Merdeka
+│   ├── dashboard/                   # Dasbor utama, riwayat PDF, rekomendasi adaptif, & info TKA/SNBT
+│   ├── onboarding/                  # Splash screen & pemilihan jurusan/kelas awal
+│   ├── pdf/                         # Modal unggah PDF & konfigurasi pembuatan soal AI
+│   ├── practice/                    # Layar pemilihan topik & sesi latihan soal
+│   └── theme/                       # Tema dinamis per jurusan (Color, Theme, Type + font lokal)
+├── util/
+│   ├── MotionHelper.kt              # Dukungan preferensi Reduce Motion
+│   ├── PdfExporter.kt               # Ekspor Bank Soal ke PDF via Android PdfDocument & FileProvider
+│   └── PdfHelper.kt                 # Validasi & ekstraksi teks PDF streaming (PdfBox-Android)
+└── viewmodel/
+    └── SoloTryOutViewModel.kt       # Manajemen UI state, sesi kuis, riwayat FIFO, & pemanggilan AI
+```
+
+---
+
+## Konfigurasi Secrets, Pengujian, & Build
+
+1. **Konfigurasi API Key BazaarLink**
+   - Atur **`BAZAARLINK_API_KEY`** melalui panel **Secrets** di Google AI Studio (template tersedia di `.env.example`).
+   - `AiService.resolveBazaarLinkApiKey()` secara otomatis melewati nilai placeholder `MY_*` dan menolak key lama OpenRouter (`sk-or-*`).
+
+2. **Menjalankan Unit Test Lokal (JVM + Robolectric)**
    ```bash
    gradle :app:testDebugUnitTest
    ```
-3. Kompilasi APK debug melalui build system Android Studio / Gradle.
+
+3. **Build APK Debug**
+   ```bash
+   gradle :app:assembleDebug
+   ```
+   Output APK debug dihasilkan di `app/build/outputs/apk/debug/app-debug.apk`.

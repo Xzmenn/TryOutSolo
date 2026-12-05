@@ -407,7 +407,7 @@ fun DashboardScreen(
             }
         }
 
-        // 6. Adaptive AI Recommendations (OpenRouter AI)
+        // 6. Adaptive AI Recommendations (BazaarLink AI)
         item {
             Card(
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -633,7 +633,7 @@ fun DashboardScreen(
             }
         }
 
-        // 8. Info TKA / SNBT & Kurikulum Kemendikdasmen (OpenRouter AI + rujukan resmi)
+        // 8. Info TKA / SNBT & Kurikulum Kemendikdasmen (BazaarLink AI + rujukan resmi)
         item {
             Card(
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),

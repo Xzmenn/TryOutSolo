@@ -430,7 +430,7 @@ fun PdfUploadModalSheet(
                         modifier = Modifier.fillMaxWidth()
                     )
                     Text(
-                        text = "Estimasi 10–45 detik menggunakan OpenRouter AI untuk akurasi numerasi.",
+                        text = "Estimasi 10–45 detik menggunakan BazaarLink AI untuk akurasi numerasi.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onPrimaryContainer
                     )

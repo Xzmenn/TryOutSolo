@@ -612,7 +612,7 @@ class SoloTryOutViewModel(
             it.copy(hintLevelShown = it.hintLevelShown + (index to nextLevel))
         }
 
-        // If built-in hints don't cover this level, fetch fast AI hint via OpenRouter
+        // If built-in hints don't cover this level, fetch fast AI hint via BazaarLink
         if (question.hints.size < nextLevel) {
             if (state.loadingHintIndex == index) return
             viewModelScope.launch {
@@ -718,7 +718,7 @@ class SoloTryOutViewModel(
         _practiceState.value = PracticeSessionState()
     }
 
-    // --- ADAPTIVE AI RECOMMENDATIONS (OpenRouter) ---
+    // --- ADAPTIVE AI RECOMMENDATIONS (BazaarLink) ---
     fun loadAdaptiveRecommendations(profile: UserProfile?, attempts: List<PracticeAttempt>) {
         if (_adaptiveRecommendations.value is UiState.Loading) return
         val major = Major.fromRaw(profile?.major)
@@ -754,7 +754,7 @@ class SoloTryOutViewModel(
         }
     }
 
-    // --- EXAM & CURRICULUM INFO (OpenRouter) ---
+    // --- EXAM & CURRICULUM INFO (BazaarLink) ---
     fun fetchGroundedExamInfo(major: Major, query: String) {
         if (_examInfoState.value is UiState.Loading) return
         viewModelScope.launch {
